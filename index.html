@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Home Workout</title>
+  <meta name="description" content="Trainingspläne für zu Hause: Geräte wählen, Einheit generieren, mit Timer trainieren.">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Workout">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Home Workout</h1>
+    <nav id="nav" aria-label="Hauptnavigation">
+      <a href="#plan" data-tab="plan"><i>📝</i><span>Planen</span></a>
+      <a href="#sessions" data-tab="sessions"><i>📋</i><span>Einheiten</span></a>
+      <a href="#history" data-tab="history"><i>📈</i><span>Verlauf</span></a>
+      <a href="#exercises" data-tab="exercises"><i>🏋️</i><span>Übungen</span></a>
+      <a href="#profile" data-tab="profile"><i>⚙️</i><span>Profil</span></a>
+    </nav>
+  </header>
+  <main id="view"></main>
+  <div id="timer" class="timer" hidden></div>
+  <dialog id="dlg"></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <noscript><p style="padding:1rem">Diese App benötigt JavaScript.</p></noscript>
+  <script src="exercises.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

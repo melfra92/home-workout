@@ -1,7 +1,7 @@
 /* Service Worker: macht die App offline nutzbar.
    Strategie: aus dem Cache antworten, im Hintergrund aktualisieren (Updates erscheinen beim nächsten Start).
    Bei Änderungen an Dateien CACHE-Version erhöhen. */
-const CACHE = 'home-workout-v11';
+const CACHE = 'home-workout-v13';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'exercises.js', 'manifest.webmanifest', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

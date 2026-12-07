@@ -8,8 +8,11 @@ Private Web-App (PWA) zum Planen und Durchführen von Home-Workouts. Deutsch, oh
 - **Generator:** Geräte pro Einheit wählbar (aus deinem Profil), Dauer (10 bis 60 Min), Intensität, Schwerpunkt (Ganzkörper, Oberkörper, Push, Pull, Unterkörper, Core, Pilates, Mobility/Dehnen), Ablauf (Zirkel oder satzweise)
 - **Sätze, Arbeit, Pause:** automatisch aus Intensität und Schwerpunkt oder global als eigene Werte; im Plan lassen sich alle Trainingsübungen gemeinsam oder jede Übung einzeln anpassen
 - **Pilates:** die 34 klassischen Matten-Übungen, im Plan in der traditionellen Reihenfolge
-- **Plan-Editor:** Übungen verschieben, austauschen, entfernen, hinzufügen; leere Einheit von Hand befüllen
+- **Planer:** Basis (Dauer, Intensität, Schwerpunkt) sofort sichtbar, weitere Einstellungen (Geräte, Ablauf, Zeiten, Filter) eingeklappt; feste Aktionsleiste unten
+- **Plan-Editor:** kompakte Übungskarten, zum Bearbeiten antippen (Sätze/Arbeit/Pause, Hoch/Runter, Tauschen, Entfernen); leere Einheit von Hand befüllen
+- **Vorlagen:** gespeicherte Einheiten erneut starten, bearbeiten, kopieren
 - **Filter „geprüft“:** im Generator, in der Übungsauswahl und in der Übungsübersicht
+- **Favoriten:** Übungen mit dem Stern markieren (Übungsübersicht, Plan-Editor); Filter „Nur Favoriten“ in Übungsübersicht, Übungsauswahl und Generator. Die Favoriten liegen nur lokal im Browser und sind Teil von Export/Import
 - **Timer:** Vollbild mit Arbeits- und Pausenintervallen, Signaltöne, Vibration, Bildschirm bleibt an, Seitenwechsel-Hinweis bei einseitigen Übungen
 - **Verlauf:** durchgeführte Einheiten mit Dauer, Anstrengung und Notiz, Wochenstatistik
 - **Export und Import** als JSON (Übertragung zwischen Laptop und Smartphone, Backup)

@@ -22,11 +22,12 @@ const KEY = 'homeworkout.v1';
 const defaults = () => ({
   version: 1,
   equipment: {},
+  favorites: [],
   kettlebells: [],
   sessions: [],
   history: [],
   draft: null,
-  gen: { duration: 30, intensity: 'mittel', focus: 'ganzkoerper', layout: 'circuit', manual: false, sets: 3, work: 40, rest: 20, onlyChecked: false, skip: {} },
+  gen: { duration: 30, intensity: 'mittel', focus: 'ganzkoerper', layout: 'circuit', manual: false, sets: 3, work: 40, rest: 20, onlyChecked: false, onlyFav: false, skip: {} },
   settings: { sound: true, vibrate: true },
 });
 function load() {
@@ -39,6 +40,7 @@ function load() {
       d.settings = Object.assign(defaults().settings, s.settings);
     }
     migrateEquipment(d.equipment);
+    d.favorites = Array.isArray(d.favorites) ? [...new Set(d.favorites.filter(id => EX[id]))] : [];
     d.kettlebells = Array.isArray(d.kettlebells) ? d.kettlebells.filter(r => r && r.n > 0).map(r => ({ kg: Number(r.kg) || 0, n: clamp(Math.floor(r.n) || 1, 1, 10) })) : [];
     // Blöcke mit nicht mehr vorhandenen Übungen entfernen (z. B. gestrichene Geräte)
     const clean = pl => {
@@ -71,7 +73,8 @@ const haveEquip = e => e.equip.every(reqOk) && kbOk(e);
 // Geräte, die für die aktuelle Planung ausgewählt sind (Profil minus abgewählte)
 const planEquip = id => state.equipment[id] && !(state.gen.skip || {})[id];
 const reqOkPlan = q => q.split('|').some(planEquip);
-const usable = e => haveEquip(e) && e.equip.every(reqOkPlan) && (!state.gen.onlyChecked || e.geprueft);
+const isFav = id => state.favorites.includes(id);
+const usable = e => haveEquip(e) && e.equip.every(reqOkPlan) && (!state.gen.onlyChecked || e.geprueft) && (!state.gen.onlyFav || isFav(e.id));
 const kbWeights = need => [...new Set(state.kettlebells.filter(r => r.kg > 0 && r.n >= need).map(r => r.kg))].sort((a, b) => a - b);
 function pickKg(e) {
   if (!e.equip.includes('kettlebell')) return null;
@@ -205,8 +208,31 @@ const dlg = () => $('#dlg');
 function openDialog(html) { const d = dlg(); d.innerHTML = html; if (!d.open) d.showModal(); }
 function closeDialog() { const d = dlg(); if (d.open) d.close(); }
 
+// Einheitliche Icons (Linien-Stil)
+const ICONS = {
+  play: '<path d="M7 4.5v15l13-7.5z" fill="currentColor"/>',
+  pause: '<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/>',
+  back: '<path d="M6 5v14"/><path d="M19 5L9 12l10 7z" fill="currentColor"/>',
+  skip: '<path d="M18 5v14"/><path d="M5 5l10 7-10 7z" fill="currentColor"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>',
+  up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
+  swap: '<path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/>',
+  star: '<path d="M12 2.5l3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.3-6.2 3.3 1.2-6.8-5-4.9 6.9-1z"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/>',
+};
+const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+
+// Eigener Bestätigungsdialog statt confirm()
+const C = { cb: null, resume: false };
+function askConfirm({ title, text = '', ok = 'OK', cancel = 'Abbrechen', danger = false, onOk, resume = false }) {
+  C.cb = onOk; C.resume = resume;
+  openDialog(`<form method="dialog" class="dlg-in"><h3>${esc(title)}</h3>${text ? `<p class="muted">${esc(text)}</p>` : ''}
+    <div class="row"><button type="button" class="btn ${danger ? 'danger-fill' : 'primary'}" data-act="cfmYes">${esc(ok)}</button><button class="btn" value="c" autofocus>${esc(cancel)}</button></div></form>`);
+}
+
 // ---------------------------------------------------------------- Ansichten
-const ui = { exFocus: '', exAvail: true, exQ: '', exChecked: '' };
+const ui = { exFocus: '', exAvail: true, exQ: '', exChecked: '', adv: false, edit: false, exFav: false, openBlk: null, allOpen: false };
 const TABS = ['plan', 'sessions', 'history', 'exercises', 'profile'];
 const tab = () => { const h = location.hash.slice(1); return TABS.includes(h) ? h : 'plan'; };
 
@@ -214,85 +240,104 @@ function seg(items, current, key) {
   return `<div class="seg">${items.map(([v, label]) => `<button type="button" class="${v === current ? 'on' : ''}" data-act="gen" data-k="${key}" data-v="${v}">${esc(label)}</button>`).join('')}</div>`;
 }
 
-function viewPlan() {
-  const g = state.gen, pace = paceFor(g);
+function advSummary() {
+  const g = state.gen, own = EQUIPMENT.filter(q => state.equipment[q.id]);
+  return [own.length ? `${own.filter(q => planEquip(q.id)).length} von ${own.length} Geräten` : 'nur Körpergewicht', g.layout === 'circuit' ? 'Zirkel' : 'Satzweise',
+    g.manual ? `${g.sets} × ${g.work} s / ${g.rest} s` : 'Zeiten automatisch', [g.onlyChecked ? 'nur geprüfte' : '', g.onlyFav ? 'nur Favoriten' : ''].filter(Boolean).join(' + ') || 'alle Übungen'].join(' · ');
+}
+function viewSettings() {
+  const g = state.gen, pace = paceFor(g), d = state.draft;
   const own = EQUIPMENT.filter(q => state.equipment[q.id]);
-  return `
-  <section class="card">
-    <h2>Neue Einheit</h2>
-    <div class="field"><span>Dauer: <b id="durOut">${g.duration} Min</b></span>
-      <input type="range" min="10" max="60" step="5" value="${g.duration}" data-bind="gen.duration"></div>
-    <div class="field"><span>Intensität</span>${seg(Object.entries(INTENSITY).map(([k, v]) => [k, v.name]), g.intensity, 'intensity')}</div>
-    <div class="field"><span>Schwerpunkt</span><div class="seg wrap">${FOCUS.map(f => `<button type="button" class="${f.id === g.focus ? 'on' : ''}" data-act="gen" data-k="focus" data-v="${f.id}">${esc(f.name)}</button>`).join('')}</div></div>
-    <div class="field"><span>Geräte für diese Einheit</span>
-      <div class="seg wrap"><button type="button" class="on" disabled>Körpergewicht</button>${own.map(q => `<button type="button" class="${planEquip(q.id) ? 'on' : ''}" data-act="genEq" data-id="${q.id}" aria-pressed="${planEquip(q.id) ? 'true' : 'false'}">${esc(q.name)}</button>`).join('')}</div>
+  const adv = `<div class="field"><span>Geräte für diese Einheit</span>
+      <div class="seg wrap"><button type="button" class="on" disabled>Körpergewicht</button>${own.map(q => `<button type="button" class="${planEquip(q.id) ? 'on' : ''}" data-act="genEq" data-id="${q.id}" aria-pressed="${planEquip(q.id) ? 'true' : 'false'}">${planEquip(q.id) ? '✓ ' : ''}${esc(q.name)}</button>`).join('')}</div>
       <p class="muted small">${own.length ? 'Antippen zum Ein- oder Ausschließen. ' : 'Noch keine Geräte im Profil. '}<a href="#profile">Geräte im Profil verwalten</a></p></div>
     <div class="field"><span>Ablauf</span>${seg([['circuit', 'Zirkel (Runden)'], ['sets', 'Satzweise']], g.layout, 'layout')}</div>
     <div class="field"><span>Sätze, Arbeit, Pause</span>${seg([['0', 'Automatisch'], ['1', 'Eigene Werte']], g.manual ? '1' : '0', 'manual')}
       ${g.manual ? `<div class="stps">${stepperA('Sätze', g.sets, 'genv', 'sets')}${stepperA('Arbeit', g.work + ' s', 'genv', 'work')}${stepperA('Pause', g.rest + ' s', 'genv', 'rest')}</div>`
         : `<p class="muted small">Automatisch: ${pace.sets} × ${pace.work} s, Pause ${pace.rest} s (Sätze werden an die Dauer angepasst)</p>`}
       <p class="muted small">Einzelne Übungen kannst du danach im Plan weiterhin fein einstellen.</p></div>
-    <div class="field"><span>Übungen</span>${seg([['0', 'Alle'], ['1', 'Nur geprüfte']], g.onlyChecked ? '1' : '0', 'onlyChecked')}</div>
-    <div class="row">
-      <button class="btn primary" data-act="generate">Einheit generieren</button>
-      <button class="btn" data-act="newEmpty">Leere Einheit</button>
-    </div>
-  </section>
-  ${state.draft ? viewDraft(state.draft) : '<p class="muted center">Generiere eine Einheit oder starte mit einer leeren und füge Übungen selbst hinzu.</p>'}`;
+    <div class="field"><span>Übungen</span>${seg([['0', 'Alle'], ['1', 'Nur geprüfte']], g.onlyChecked ? '1' : '0', 'onlyChecked')}
+      <div style="margin-top:.5rem">${seg([['0', 'Alle'], ['1', '★ Nur Favoriten']], g.onlyFav ? '1' : '0', 'onlyFav')}</div>${g.onlyFav && !state.favorites.length ? '<p class="muted small">Noch keine Favoriten. Markiere Übungen unter „Übungen“ mit dem Stern.</p>' : ''}</div>`;
+  return `
+  <section class="card">
+    <div class="set-h"><h2>${d ? 'Neue Einheit planen' : 'Neue Einheit'}</h2>${d ? '<button type="button" class="btn small" data-act="backDraft">Zurück zur Einheit</button>' : ''}</div>
+    <div class="field"><span>Dauer: <b id="durOut">${g.duration} Min</b></span>
+      <input type="range" min="10" max="60" step="5" value="${g.duration}" data-bind="gen.duration" aria-label="Dauer in Minuten"></div>
+    <div class="field"><span>Intensität</span>${seg(Object.entries(INTENSITY).map(([k, v]) => [k, v.name]), g.intensity, 'intensity')}</div>
+    <div class="field"><span>Schwerpunkt</span><div class="seg wrap">${FOCUS.map(f => `<button type="button" class="${f.id === g.focus ? 'on' : ''}" aria-pressed="${f.id === g.focus}" data-act="gen" data-k="focus" data-v="${f.id}">${esc(f.name)}</button>`).join('')}</div></div>
+    <div class="adv"><button type="button" class="adv-h" data-act="adv" aria-expanded="${ui.adv}"><span><b>Weitere Einstellungen</b><small class="muted">${esc(advSummary())}</small></span>${ic('chev', ui.adv ? 'flip' : '')}</button>
+      ${ui.adv ? `<div class="adv-b">${adv}</div>` : ''}</div>
+  </section>`;
+}
+function viewSettingsCompact() {
+  const g = state.gen;
+  return `<section class="card set-sum"><div><b>${g.duration} Min · ${INTENSITY[g.intensity].name} · ${esc(FOCUS_NAME[g.focus])}</b><div class="muted small">${esc(advSummary())}</div></div>
+    <button type="button" class="btn small" data-act="editSet">Neu planen</button></section>`;
+}
+function actionBar(showDraft) {
+  return showDraft
+    ? `<div class="actionbar"><div class="actionbar-in"><button type="button" class="btn primary big" data-act="startDraft">${ic('play')} Starten</button><button type="button" class="btn" data-act="saveDraft">Speichern</button></div></div>`
+    : `<div class="actionbar"><div class="actionbar-in"><button type="button" class="btn primary big" data-act="generate">Einheit generieren</button><button type="button" class="btn" data-act="newEmpty">Leere Einheit</button></div></div>`;
+}
+function viewPlan() {
+  const d = state.draft, showDraft = d && !ui.edit;
+  return (showDraft ? viewSettingsCompact() + viewDraft(d) : viewSettings()) + actionBar(showDraft);
 }
 
+const favBtn = (id, label = false) => `<button type="button" class="fav ${isFav(id) ? 'on' : ''}" data-act="fav" data-id="${id}" aria-pressed="${isFav(id)}" aria-label="${isFav(id) ? 'Favorit entfernen' : 'Als Favorit markieren'}">${ic('star')}${label ? '<span>' + (isFav(id) ? 'Favorit' : 'Favorisieren') + '</span>' : ''}</button>`;
 function stepper(label, val, field, i) {
   return `<div class="stp"><span>${label}</span><div><button type="button" data-act="blk" data-op="${field}-" data-i="${i}" aria-label="${label} verringern">−</button><b>${val}</b><button type="button" data-act="blk" data-op="${field}+" data-i="${i}" aria-label="${label} erhöhen">+</button></div></div>`;
 }
 function stepperA(label, val, act, field) {
   return `<div class="stp"><span>${label}</span><div><button type="button" data-act="${act}" data-op="${field}-" aria-label="${label} verringern">−</button><b>${val}</b><button type="button" data-act="${act}" data-op="${field}+" aria-label="${label} erhöhen">+</button></div></div>`;
 }
-function blockCard(b, i) {
+function modeOf(arr) { const c = {}; arr.forEach(v => { c[v] = (c[v] || 0) + 1; }); return Number(Object.entries(c).sort((x, y) => y[1] - x[1])[0][0]); }
+function blockCard(b, i, n, mode) {
   const e = EX[b.exId];
   if (!e) return '';
+  const open = ui.openBlk === b.exId;
   const meta = [e.muscles.join(', ')].concat(e.equip.map(equipName)).join(' · ');
   const ws = e.equip.includes('kettlebell') ? kbWeights(e.kb || 1) : [];
   const opts = [...new Set(ws.concat(b.kg && !ws.includes(b.kg) ? [b.kg] : []))].sort((a, c) => a - c);
   const kbSel = opts.length ? `<label class="kbsel small">Kettlebell ${e.kb === 2 ? '(je) ' : ''}<select data-kg data-i="${i}">${opts.map(w => `<option value="${w}" ${w === b.kg ? 'selected' : ''}>${w} kg</option>`).join('')}</select></label>` : '';
-  return `<article class="blk">
-    <div class="blk-h"><div><strong>${esc(e.name)}</strong>${e.side ? ' <span class="tag">pro Seite</span>' : ''}<div class="muted small">${esc(meta)}</div></div>
-      <div class="ico">
-        <button type="button" data-act="blk" data-op="up" data-i="${i}" aria-label="Nach oben" title="Nach oben">↑</button>
-        <button type="button" data-act="blk" data-op="down" data-i="${i}" aria-label="Nach unten" title="Nach unten">↓</button>
-        <button type="button" data-act="blk" data-op="reroll" data-i="${i}" aria-label="Austauschen" title="Andere Übung">⟳</button>
-        <button type="button" data-act="blk" data-op="del" data-i="${i}" aria-label="Entfernen" title="Entfernen">✕</button>
-      </div></div>
-    <div class="stps">${stepper('Sätze', b.sets, 'sets', i)}${stepper('Arbeit', b.work + ' s', 'work', i)}${stepper('Pause', b.rest + ' s', 'rest', i)}</div>
-    ${kbSel}
+  const dev = mode && (b.sets !== mode.sets || b.work !== mode.work || b.rest !== mode.rest);
+  const kg = kgLabel(b.kg, e);
+  const act = (op, icon, label, cls = '', dis = false) => `<button type="button" class="${cls}" data-act="blk" data-op="${op}" data-i="${i}" ${dis ? 'disabled' : ''}>${ic(icon)}<span>${label}</span></button>`;
+  return `<article class="blk ${open ? 'open' : ''}">
+    <button type="button" class="blk-h" data-act="blkToggle" data-id="${b.exId}" aria-expanded="${open}">
+      <span class="blk-t"><strong>${esc(e.name)}</strong>${e.side ? ' <span class="tag">pro Seite</span>' : ''}${dev ? ' <span class="tag off">angepasst</span>' : ''}
+        <span class="blk-s">${b.sets} × ${b.work} s · Pause ${b.rest} s${kg ? ' · ' + esc(kg) : ''}</span></span>${ic('chev', open ? 'flip' : '')}</button>
+    ${open ? `<div class="blk-b"><div class="blk-meta"><p class="muted small">${esc(meta)}</p>${favBtn(e.id)}</div>
+      <div class="stps">${stepper('Sätze', b.sets, 'sets', i)}${stepper('Arbeit', b.work + ' s', 'work', i)}${stepper('Pause', b.rest + ' s', 'rest', i)}</div>
+      ${kbSel}
+      <div class="blk-acts">${act('up', 'up', 'Hoch', '', i === 0)}${act('down', 'down', 'Runter', '', i === n - 1)}${act('reroll', 'swap', 'Tauschen')}${act('del', 'trash', 'Entfernen', 'del')}</div></div>` : ''}
   </article>`;
 }
 function viewDraft(p) {
   const secs = planSeconds(p), nEx = p.blocks.length;
   const mains = p.blocks;
   const gv = k => { const vs = [...new Set(mains.map(b => b[k]))]; return vs.length === 1 ? vs[0] : '–'; };
-  const allBar = mains.length ? `<div class="allbar"><span class="small"><b>Alle Übungen</b> gemeinsam ändern</span><div class="stps">${stepperA('Sätze', gv('sets'), 'allv', 'sets')}${stepperA('Arbeit', gv('work') + (gv('work') === '–' ? '' : ' s'), 'allv', 'work')}${stepperA('Pause', gv('rest') + (gv('rest') === '–' ? '' : ' s'), 'allv', 'rest')}</div></div>` : '';
+  const mode = mains.length ? { sets: modeOf(mains.map(b => b.sets)), work: modeOf(mains.map(b => b.work)), rest: modeOf(mains.map(b => b.rest)) } : null;
+  const sum = ['sets', 'work', 'rest'].every(k => gv(k) !== '–') ? `${gv('sets')} × ${gv('work')} s · Pause ${gv('rest')} s` : 'unterschiedlich eingestellt';
+  const allBar = mains.length ? `<div class="allbar"><div class="allbar-h"><span class="small"><b>Alle Übungen:</b> ${sum}</span><button type="button" class="btn small" data-act="allToggle" aria-expanded="${ui.allOpen}">${ui.allOpen ? 'Fertig' : 'Ändern'}</button></div>${ui.allOpen ? `<div class="stps">${stepperA('Sätze', gv('sets'), 'allv', 'sets')}${stepperA('Arbeit', gv('work') + (gv('work') === '–' ? '' : ' s'), 'allv', 'work')}${stepperA('Pause', gv('rest') + (gv('rest') === '–' ? '' : ' s'), 'allv', 'rest')}</div>` : ''}</div>` : '';
   const sections = `<div class="plan-list"><div class="plan-list-h"><h3>Übungen</h3><button type="button" class="btn small" data-act="addEx">+ Übung</button></div>
-    ${p.blocks.length ? p.blocks.map((b, i) => blockCard(b, i)).join('') : '<p class="muted small">Noch keine Übungen. Füge welche hinzu.</p>'}</div>`;
+    ${p.blocks.length ? p.blocks.map((b, i) => blockCard(b, i, p.blocks.length, mode)).join('') : '<p class="muted small">Noch keine Übungen. Füge welche hinzu.</p>'}</div>`;
   return `<section class="card">
     <label class="field"><span>Name der Einheit</span><input type="text" class="txt" value="${esc(p.title)}" data-plantitle maxlength="80"></label>
     <p class="summary"><b>≈ ${fmtMin(secs)}</b> · ${nEx} Übungen · ${p.layout === 'circuit' ? 'Zirkel' : 'Satzweise'}${p.sid ? ' · gespeichert' : ''}</p>
     ${allBar}
-    <div class="row">
-      <button class="btn primary big" data-act="startDraft">▶ Starten</button>
-      <button class="btn" data-act="saveDraft">${p.sid ? 'Änderungen speichern' : 'Speichern'}</button>
-      <button class="btn ghost" data-act="discardDraft">Verwerfen</button>
-    </div>
+    <div class="row"><button type="button" class="btn ghost small danger" data-act="discardDraft">Einheit verwerfen</button></div>
   </section>${sections}`;
 }
 
 function viewSessions() {
-  if (!state.sessions.length) return `<section class="card"><h2>Meine Einheiten</h2><p class="muted">Noch nichts gespeichert. Generiere unter „Planen“ eine Einheit und speichere sie.</p></section>`;
-  return `<section class="card"><h2>Meine Einheiten</h2>${state.sessions.map(s => `
+  if (!state.sessions.length) return `<section class="card"><h2>Meine Vorlagen</h2><p class="muted">Noch nichts gespeichert. Generiere unter „Planen“ eine Einheit und speichere sie, dann erscheint sie hier zum erneuten Starten.</p></section>`;
+  return `<section class="card"><h2>Meine Vorlagen</h2>${state.sessions.map(s => `
     <article class="item">
       <div><strong>${esc(s.title)}</strong>
         <div class="muted small">${FOCUS_NAME[s.focus] || ''} · ≈ ${fmtMin(planSeconds(s))} · ${s.blocks.length} Übungen</div></div>
       <div class="row tight">
-        <button class="btn primary small" data-act="sessStart" data-id="${s.id}">▶ Start</button>
+        <button class="btn primary small" data-act="sessStart" data-id="${s.id}">${ic('play')} Start</button>
         <button class="btn small" data-act="sessEdit" data-id="${s.id}">Bearbeiten</button>
         <button class="btn small" data-act="sessDup" data-id="${s.id}">Kopie</button>
         <button class="btn small danger" data-act="sessDel" data-id="${s.id}">Löschen</button>
@@ -325,10 +370,10 @@ function viewHistory() {
 
 function exerciseListHtml() {
   const q = ui.exQ.trim().toLowerCase();
-  const list = EXERCISES.filter(e => (!ui.exFocus || e.focus.includes(ui.exFocus)) && (!ui.exAvail || haveEquip(e)) && (!ui.exChecked || (ui.exChecked === 'ja') === e.geprueft) && (!q || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(q)));
-  const info = `<p class="muted small">${list.length} angezeigt · ${EXERCISES.filter(e => e.geprueft).length} von ${EXERCISES.length} Übungen geprüft</p>`;
+  const list = EXERCISES.filter(e => (!ui.exFocus || e.focus.includes(ui.exFocus)) && (!ui.exAvail || haveEquip(e)) && (!ui.exFav || isFav(e.id)) && (!ui.exChecked || (ui.exChecked === 'ja') === e.geprueft) && (!q || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(q)));
+  const info = `<p class="muted small">${list.length} angezeigt · ${EXERCISES.filter(e => e.geprueft).length} von ${EXERCISES.length} Übungen geprüft · <span id="favCount">${state.favorites.length}</span> Favoriten</p>`;
   if (!list.length) return info + '<p class="muted">Keine Übungen gefunden.</p>';
-  return info + list.map(e => `<details class="ex ${haveEquip(e) ? '' : 'na'}"><summary><strong>${esc(e.name)}</strong> ${e.geprueft ? '<span class="tag">geprüft</span>' : '<span class="tag off">ungeprüft</span>'} <span class="muted small">${focusNames(e)}${e.equip.length ? ' · ' + e.equip.map(equipName).join(', ') + (e.kb === 2 ? ' (2 Stück)' : '') : ' · Körpergewicht'}</span></summary>
+  return info + list.map(e => `<details class="ex ${haveEquip(e) ? '' : 'na'}"><summary>${favBtn(e.id)}<strong>${esc(e.name)}</strong> ${e.geprueft ? '<span class="tag">geprüft</span>' : '<span class="tag off">ungeprüft</span>'} <span class="muted small">${focusNames(e)}${e.equip.length ? ' · ' + e.equip.map(equipName).join(', ') + (e.kb === 2 ? ' (2 Stück)' : '') : ' · Körpergewicht'}</span></summary>
     <p>${esc(e.desc)}</p><p class="muted small">Muskeln: ${esc(e.muscles.join(', '))} · Stufe ${e.level}/3${e.side ? ' · einseitig' : ''}${haveEquip(e) ? '' : ' · Gerät fehlt'}</p></details>`).join('');
 }
 function viewExercises() {
@@ -336,6 +381,7 @@ function viewExercises() {
     <div class="row tight"><input type="search" class="txt" placeholder="Suchen…" value="${esc(ui.exQ)}" data-ui="exQ">
       <select class="txt" data-ui="exFocus"><option value="">Alle Bereiche</option>${FOCUS.filter(f => f.id !== 'ganzkoerper').map(f => `<option value="${f.id}" ${ui.exFocus === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}</select></div>
     <div class="row tight"><select class="txt" data-ui="exChecked"><option value="">Geprüft: alle</option><option value="ja" ${ui.exChecked === 'ja' ? 'selected' : ''}>Nur geprüfte</option><option value="nein" ${ui.exChecked === 'nein' ? 'selected' : ''}>Nur ungeprüfte</option></select></div>
+    <label class="check"><input type="checkbox" data-ui="exFav" ${ui.exFav ? 'checked' : ''}> ★ Nur Favoriten</label>
     <label class="check"><input type="checkbox" data-ui="exAvail" ${ui.exAvail ? 'checked' : ''}> Nur Übungen mit meinen Geräten</label>
     <div id="exList">${exerciseListHtml()}</div></section>`;
 }
@@ -356,7 +402,7 @@ function viewProfile() {
     <label class="check"><input type="checkbox" data-set="sound" ${s.sound ? 'checked' : ''}> Signaltöne</label>
     <label class="check"><input type="checkbox" data-set="vibrate" ${s.vibrate ? 'checked' : ''}> Vibration (nur auf unterstützten Geräten)</label></section>
   <section class="card"><h2>Daten sichern und übertragen</h2>
-    <p class="muted small">Alle Daten (Geräte, Einheiten, Verlauf) liegen nur in diesem Browser. Mit Export und Import überträgst du sie zwischen Laptop und Smartphone und erstellst Backups.</p>
+    <p class="muted small">Alle Daten (Geräte, Favoriten, Vorlagen, Verlauf) liegen nur in diesem Browser. Mit Export und Import überträgst du sie zwischen Laptop und Smartphone und erstellst Backups.</p>
     <div class="row"><button class="btn primary" data-act="export">Export (JSON)</button>
       <button class="btn" data-act="importPick">Import…</button>
       <input type="file" id="importFile" accept="application/json,.json" hidden>
@@ -368,8 +414,9 @@ function render() {
   document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.tab === t));
   const v = { plan: viewPlan, sessions: viewSessions, history: viewHistory, exercises: viewExercises, profile: viewProfile }[t];
   $('#view').innerHTML = v();
+  document.body.classList.toggle('hasbar', !!$('.actionbar'));
 }
-window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { ui.edit = false; render(); window.scrollTo(0, 0); });
 
 // ---------------------------------------------------------------- Plan-Aktionen
 function defaultsFor() {
@@ -386,8 +433,8 @@ function blockOp(op, i) {
     case 'work+': step('work', 1, 10, 180, 5); break;
     case 'rest-': step('rest', -1, 0, 120, 5); break;
     case 'rest+': step('rest', 1, 0, 120, 5); break;
-    case 'del': p.blocks.splice(i, 1); break;
-    case 'reroll': if (!rerollBlock(p, i)) toast('Keine passende Alternative mit deinen Geräten.'); break;
+    case 'del': if (ui.openBlk === b.exId) ui.openBlk = null; p.blocks.splice(i, 1); break;
+    case 'reroll': if (!rerollBlock(p, i)) toast('Keine passende Alternative mit deinen Geräten.'); else ui.openBlk = p.blocks[i].exId; break;
     case 'up': case 'down': {
       const j = i + (op === 'up' ? -1 : 1);
       if (p.blocks[j]) [p.blocks[i], p.blocks[j]] = [p.blocks[j], p.blocks[i]];
@@ -398,23 +445,24 @@ function blockOp(op, i) {
 }
 
 // Übungs-Auswahl
-const P = { q: '', f: '', c: '' };
+const P = { q: '', f: '', c: '', fav: false };
 function pickerList() {
   const q = P.q.trim().toLowerCase();
-  const list = EXERCISES.filter(e => (!P.f || e.focus.includes(P.f)) && (!P.c || (P.c === 'ja') === e.geprueft) && (!q || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(q)))
-    .sort((a, b) => (haveEquip(b) - haveEquip(a)) || a.name.localeCompare(b.name, 'de'));
+  const list = EXERCISES.filter(e => (!P.f || e.focus.includes(P.f)) && (!P.c || (P.c === 'ja') === e.geprueft) && (!P.fav || isFav(e.id)) && (!q || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(q)))
+    .sort((a, b) => (haveEquip(b) - haveEquip(a)) || (isFav(b.id) - isFav(a.id)) || a.name.localeCompare(b.name, 'de'));
   const taken = new Set((state.draft ? state.draft.blocks : []).map(b => b.exId));
   return list.map(e => {
     const ok = haveEquip(e);
     const missing = e.equip.filter(x => !reqOk(x)).map(equipName).join(', ');
-    return `<button type="button" class="pick" data-act="pickEx" data-id="${e.id}" ${ok ? '' : 'disabled'}><strong>${esc(e.name)}</strong>${taken.has(e.id) ? ' <span class="tag">schon enthalten</span>' : ''}${e.geprueft ? '' : ' <span class="tag off">ungeprüft</span>'}<span class="muted small">${focusNames(e)}${ok ? '' : ' · fehlt: ' + esc(missing)}</span></button>`;
+    return `<button type="button" class="pick" data-act="pickEx" data-id="${e.id}" ${ok ? '' : 'disabled'}><strong>${isFav(e.id) ? '★ ' : ''}${esc(e.name)}</strong>${taken.has(e.id) ? ' <span class="tag">schon enthalten</span>' : ''}${e.geprueft ? '' : ' <span class="tag off">ungeprüft</span>'}<span class="muted small">${focusNames(e)}${ok ? '' : ' · fehlt: ' + esc(missing)}</span></button>`;
   }).join('') || '<p class="muted">Keine Übungen gefunden.</p>';
 }
 function openPicker() {
-  P.q = ''; P.f = ''; P.c = state.gen.onlyChecked ? 'ja' : '';
+  P.q = ''; P.f = ''; P.c = state.gen.onlyChecked ? 'ja' : ''; P.fav = !!state.gen.onlyFav;
   openDialog(`<form method="dialog" class="dlg-in"><div class="dlg-h"><h3>Übung hinzufügen</h3><button class="btn small" value="x">Schließen</button></div>
     <div class="row tight"><input type="search" class="txt" placeholder="Suchen…" data-pk="q"><select class="txt" data-pk="f"><option value="">Alle Bereiche</option>${FOCUS.filter(f => f.id !== 'ganzkoerper').map(f => `<option value="${f.id}" ${P.f === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}</select>
       <select class="txt" data-pk="c"><option value="">Geprüft: alle</option><option value="ja" ${P.c === 'ja' ? 'selected' : ''}>Nur geprüfte</option><option value="nein" ${P.c === 'nein' ? 'selected' : ''}>Nur ungeprüfte</option></select></div>
+    <label class="check"><input type="checkbox" data-pk="fav" ${P.fav ? 'checked' : ''}> ★ Nur Favoriten</label>
     <div id="pkList" class="pklist">${pickerList()}</div></form>`);
 }
 
@@ -475,6 +523,7 @@ function tick() {
   }
   const tm = $('#tTime'); if (tm) tm.textContent = fmtTime(secs);
   const ring = $('#tRing'); if (ring) ring.style.strokeDashoffset = String(565.5 * (1 - rem / (s.seconds * 1000)));
+  const lf = $('#tLeft'); if (lf) lf.textContent = 'noch ' + fmtTime(T.total - (T.cum[T.i] + s.seconds - rem / 1000));
   const pg = $('#tProg'); if (pg) pg.style.width = ((T.cum[T.i] + s.seconds - rem / 1000) / T.total * 100) + '%';
 }
 function pauseToggle() {
@@ -482,7 +531,7 @@ function pauseToggle() {
   const now = Date.now();
   if (!T.paused) { T.paused = true; T.pauseAt = now; T.remain = T.endAt - now; }
   else { T.paused = false; T.pausedAcc += now - T.pauseAt; T.endAt = now + T.remain; }
-  const b = $('#tPause'); if (b) b.textContent = T.paused ? '▶ Weiter' : '⏸ Pause';
+  const b = $('#tPause'); if (b) b.innerHTML = T.paused ? ic('play') + ' Weiter' : ic('pause') + ' Pause';
   const tag = $('#tPaused'); if (tag) tag.hidden = !T.paused;
 }
 function backStep() {
@@ -502,19 +551,23 @@ function renderTimer() {
     meta = `Übung ${s.n}/${s.nTotal} · ${s.circuit ? 'Runde' : 'Satz'} ${s.setNo}/${s.setOf}${hint ? ' · ' + hint : ''}${s.kgText ? ' · Kettlebell ' + esc(s.kgText) : ''}`;
     desc = esc(s.desc);
   }
+  let upnext = '';
+  if (s.kind === 'work') { const nw = T.steps.slice(T.i + 1).find(x => x.kind === 'work'); upnext = nw ? 'Danach: <b>' + esc(nw.name) + '</b>' + kgx(nw) : 'Letzte Übung – gleich geschafft!'; }
   $('#timer').className = 'timer k-' + s.kind;
   $('#timer').innerHTML = `
     <div class="t-top"><div class="t-prog"><i id="tProg"></i></div>
-      <div class="t-bar"><span class="badge">${badge}</span><button class="btn small" data-act="tEnd">Beenden</button></div></div>
+      <div class="t-bar"><span class="badge">${badge}</span><span class="t-left" id="tLeft"></span></div></div>
     <div class="t-main">
       <div class="ringwrap"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" class="r-bg"/><circle id="tRing" cx="100" cy="100" r="90" class="r-fg" stroke-dasharray="565.5" stroke-dashoffset="0"/></svg>
         <div class="t-time" id="tTime">${fmtTime(s.seconds)}</div></div>
       <h2 class="t-title">${title}</h2>
       <p class="t-meta">${meta}</p>
+      ${upnext ? `<p class="t-next">${upnext}</p>` : ''}
       <div id="tSide" class="side-alert" hidden>Seite wechseln!</div>
       <div id="tPaused" class="side-alert paused" ${T.paused ? '' : 'hidden'}>Pausiert</div>
       <p class="t-desc">${desc}</p></div>
-    <div class="t-ctl"><button class="btn big" data-act="tBack" aria-label="Zurück">⏮</button><button class="btn primary big" id="tPause" data-act="tPause">${T.paused ? '▶ Weiter' : '⏸ Pause'}</button><button class="btn big" data-act="tSkip" aria-label="Überspringen">⏭</button></div>`;
+    <div class="t-ctl"><button class="btn big" data-act="tBack" aria-label="Zurück">${ic('back')}</button><button class="btn primary big" id="tPause" data-act="tPause">${T.paused ? ic('play') + ' Weiter' : ic('pause') + ' Pause'}</button><button class="btn big" data-act="tSkip" aria-label="Überspringen">${ic('skip')}</button></div>
+    <div class="t-end"><button class="btn ghost" data-act="tEnd">Training beenden</button></div>`;
 }
 
 function finishWorkout(completed) {
@@ -541,7 +594,7 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------------------------------------------------------------- Export / Import
 function exportData() {
-  const payload = { app: 'home-workout', version: 1, exportedAt: new Date().toISOString(), data: { equipment: state.equipment, kettlebells: state.kettlebells, sessions: state.sessions, history: state.history, gen: state.gen, settings: state.settings } };
+  const payload = { app: 'home-workout', version: 1, exportedAt: new Date().toISOString(), data: { equipment: state.equipment, favorites: state.favorites, kettlebells: state.kettlebells, sessions: state.sessions, history: state.history, gen: state.gen, settings: state.settings } };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -560,9 +613,9 @@ function importData(file) {
       pendingImport = j.data;
       const d = j.data;
       openDialog(`<form method="dialog" class="dlg-in"><h3>Import</h3>
-        <p>Datei enthält ${(d.sessions || []).length} Einheiten und ${(d.history || []).length} Verlaufseinträge.</p>
+        <p>Datei enthält ${(d.sessions || []).length} Vorlagen und ${(d.history || []).length} Verlaufseinträge.</p>
         <div class="row"><button class="btn primary" value="m" data-act="impMerge">Zusammenführen</button><button class="btn danger" value="r" data-act="impReplace">Ersetzen</button><button class="btn ghost" value="c">Abbrechen</button></div>
-        <p class="muted small">Zusammenführen ergänzt fehlende Einheiten, Verlauf und Geräte. Ersetzen überschreibt alle lokalen Daten.</p></form>`);
+        <p class="muted small">Zusammenführen ergänzt fehlende Vorlagen, Verlauf und Geräte. Ersetzen überschreibt alle lokalen Daten.</p></form>`);
     } catch (e) { toast('Ungültige Datei. Bitte einen Export dieser App wählen.'); }
   };
   r.readAsText(file);
@@ -571,12 +624,13 @@ function applyImport(mode) {
   const d = pendingImport; if (!d) return;
   const arr = v => Array.isArray(v) ? v : [];
   if (mode === 'replace') {
-    state = Object.assign(defaults(), { equipment: migrateEquipment(Object.assign({}, d.equipment)), kettlebells: arr(d.kettlebells), sessions: arr(d.sessions), history: arr(d.history) });
+    state = Object.assign(defaults(), { equipment: migrateEquipment(Object.assign({}, d.equipment)), kettlebells: arr(d.kettlebells), sessions: arr(d.sessions), history: arr(d.history), favorites: [...new Set(arr(d.favorites).filter(id => EX[id]))] });
     if (d.gen) state.gen = Object.assign(defaults().gen, d.gen);
     if (d.settings) state.settings = Object.assign(defaults().settings, d.settings);
   } else {
     Object.entries(migrateEquipment(Object.assign({}, d.equipment))).forEach(([k, v]) => { if (v) state.equipment[k] = true; });
     arr(d.kettlebells).forEach(r => { const cur = state.kettlebells.find(x => x.kg === r.kg); if (cur) cur.n = Math.max(cur.n, r.n); else state.kettlebells.push({ kg: Number(r.kg) || 0, n: clamp(Math.floor(r.n) || 1, 1, 10) }); });
+    state.favorites = [...new Set(state.favorites.concat(arr(d.favorites).filter(id => EX[id])))];
     const have = new Set(state.sessions.map(s => s.id)); arr(d.sessions).forEach(s => { if (!have.has(s.id)) state.sessions.push(s); });
     const hh = new Set(state.history.map(s => s.id)); arr(d.history).forEach(s => { if (!hh.has(s.id)) state.history.push(s); });
   }
@@ -595,6 +649,7 @@ const actions = {
       if (on && !state.gen.manual) { const p = paceFor(Object.assign({}, state.gen, { manual: false })); Object.assign(state.gen, { sets: p.sets, work: p.work, rest: p.rest }); }
       state.gen.manual = on;
     } else if (k === 'onlyChecked') state.gen.onlyChecked = v === '1';
+    else if (k === 'onlyFav') state.gen.onlyFav = v === '1';
     else state.gen[k] = v;
     save(); render();
   },
@@ -616,16 +671,29 @@ const actions = {
   generate() {
     const p = generate(state.gen);
     if (!p) {
-      toast(state.gen.onlyChecked ? 'Mit „Nur geprüfte“ gibt es dafür keine passenden Übungen. Filter ausschalten oder Schwerpunkt ändern.'
+      toast(state.gen.onlyFav ? 'Mit „Nur Favoriten“ gibt es dafür keine passenden Übungen. Mehr Favoriten markieren, Filter ausschalten oder Schwerpunkt ändern.'
+        : state.gen.onlyChecked ? 'Mit „Nur geprüfte“ gibt es dafür keine passenden Übungen. Filter ausschalten oder Schwerpunkt ändern.'
         : 'Mit den gewählten Geräten gibt es dafür keine Übungen. Bitte Geräte oder Schwerpunkt ändern.');
       return;
     }
-    state.draft = p; save(); render();
+    state.draft = p; ui.edit = false; ui.openBlk = null; save(); render(); window.scrollTo(0, 0);
     const got = planSeconds(p);
     if (got < state.gen.duration * 60 * 0.75) toast(`Mit den verfügbaren Übungen ergibt das nur ca. ${fmtMin(got)} statt ${state.gen.duration} Min. Mehr Geräte, höhere Intensität oder mehr Sätze verlängern den Plan.`);
-    setTimeout(() => { const d = $('.summary'); if (d) d.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
   },
-  newEmpty() { state.draft = { title: 'Meine Einheit', focus: state.gen.focus, intensity: state.gen.intensity, layout: state.gen.layout, blocks: [], created: new Date().toISOString() }; save(); render(); },
+  fav(el) {
+    const id = el.dataset.id, i = state.favorites.indexOf(id);
+    if (i >= 0) state.favorites.splice(i, 1); else state.favorites.push(id);
+    save();
+    if (tab() === 'exercises') { if (ui.exFav) $('#exList').innerHTML = exerciseListHtml(); else { el.classList.toggle('on', isFav(id)); el.setAttribute('aria-pressed', isFav(id)); } const fc = $('#favCount'); if (fc) fc.textContent = state.favorites.length; }
+    else render();
+  },
+  adv() { ui.adv = !ui.adv; render(); },
+  allToggle() { ui.allOpen = !ui.allOpen; render(); },
+  editSet() { ui.edit = true; render(); window.scrollTo(0, 0); },
+  backDraft() { ui.edit = false; render(); },
+  blkToggle(el) { ui.openBlk = ui.openBlk === el.dataset.id ? null : el.dataset.id; render(); },
+  cfmYes() { const cb = C.cb; C.cb = null; C.resume = false; closeDialog(); if (cb) setTimeout(cb, 60); },
+  newEmpty() { ui.edit = false; ui.openBlk = null; state.draft = { title: 'Meine Einheit', focus: state.gen.focus, intensity: state.gen.intensity, layout: state.gen.layout, blocks: [], created: new Date().toISOString() }; save(); render(); },
   blk(el) { blockOp(el.dataset.op, Number(el.dataset.i)); },
   addEx() { openPicker(); },
   pickEx(el) {
@@ -641,21 +709,21 @@ const actions = {
     const copy = JSON.parse(JSON.stringify(p));
     if (p.sid) { const i = state.sessions.findIndex(s => s.id === p.sid); copy.id = p.sid; delete copy.sid; if (i >= 0) state.sessions[i] = copy; else state.sessions.push(copy); }
     else { copy.id = uid(); delete copy.sid; state.sessions.push(copy); p.sid = copy.id; }
-    save(); render(); toast('Gespeichert unter „Einheiten“.');
+    save(); render(); toast('Gespeichert unter „Vorlagen“.');
   },
-  discardDraft() { if (confirm('Aktuelle Einheit verwerfen?')) { state.draft = null; save(); render(); } },
+  discardDraft() { askConfirm({ title: 'Einheit verwerfen?', text: 'Nicht gespeicherte Änderungen gehen verloren.', ok: 'Verwerfen', danger: true, onOk: () => { state.draft = null; ui.edit = false; save(); render(); } }); },
   sessStart(el) { const s = state.sessions.find(x => x.id === el.dataset.id); if (s) startWorkout(s); },
-  sessEdit(el) { const s = state.sessions.find(x => x.id === el.dataset.id); if (!s) return; state.draft = Object.assign(JSON.parse(JSON.stringify(s)), { sid: s.id }); save(); location.hash = '#plan'; },
+  sessEdit(el) { const s = state.sessions.find(x => x.id === el.dataset.id); if (!s) return; state.draft = Object.assign(JSON.parse(JSON.stringify(s)), { sid: s.id }); ui.edit = false; ui.openBlk = null; save(); if (location.hash === '#plan') render(); else location.hash = '#plan'; },
   sessDup(el) { const s = state.sessions.find(x => x.id === el.dataset.id); if (!s) return; const c = JSON.parse(JSON.stringify(s)); c.id = uid(); c.title += ' (Kopie)'; state.sessions.push(c); save(); render(); },
-  sessDel(el) { if (confirm('Einheit löschen?')) { state.sessions = state.sessions.filter(x => x.id !== el.dataset.id); if (state.draft && state.draft.sid === el.dataset.id) delete state.draft.sid; save(); render(); } },
-  histDel(el) { if (confirm('Eintrag löschen?')) { state.history = state.history.filter(x => x.id !== el.dataset.id); save(); render(); } },
+  sessDel(el) { const id = el.dataset.id; askConfirm({ title: 'Vorlage löschen?', ok: 'Löschen', danger: true, onOk: () => { state.sessions = state.sessions.filter(x => x.id !== id); if (state.draft && state.draft.sid === id) delete state.draft.sid; save(); render(); } }); },
+  histDel(el) { const id = el.dataset.id; askConfirm({ title: 'Verlaufseintrag löschen?', ok: 'Löschen', danger: true, onOk: () => { state.history = state.history.filter(x => x.id !== id); save(); render(); } }); },
   export: exportData,
   importPick() { $('#importFile').click(); },
-  reset() { if (confirm('Wirklich ALLE lokalen Daten löschen? Ein vorheriger Export wird empfohlen.')) { state = defaults(); save(); render(); toast('Alle Daten gelöscht.'); } },
+  reset() { askConfirm({ title: 'Alle Daten löschen?', text: 'Geräte, Vorlagen und Verlauf werden gelöscht. Ein vorheriger Export wird empfohlen.', ok: 'Alles löschen', danger: true, onOk: () => { state = defaults(); save(); render(); toast('Alle Daten gelöscht.'); } }); },
   impMerge() { applyImport('merge'); },
   impReplace() { applyImport('replace'); },
   tPause: pauseToggle, tSkip() { advance(1); }, tBack: backStep,
-  tEnd() { if (confirm('Einheit beenden?')) finishWorkout(false); },
+  tEnd() { if (!T.running) return; if (!T.paused) pauseToggle(); askConfirm({ title: 'Training beenden?', text: 'Du kannst es danach im Verlauf speichern oder verwerfen.', ok: 'Beenden', cancel: 'Weiter trainieren', resume: true, onOk: () => finishWorkout(false) }); },
   rpe(el) { T.result.rpe = Number(el.dataset.v); document.querySelectorAll('#rpeSeg button').forEach(b => b.classList.toggle('on', b === el)); },
   resSave() { const r = T.result; if (r) { r.note = ($('#resNote') || {}).value || ''; state.history.push(r); T.result = null; save(); render(); toast('Im Verlauf gespeichert.'); } },
   resDiscard() { T.result = null; },
@@ -666,6 +734,7 @@ document.addEventListener('click', e => {
   if (!el) return;
   const fn = actions[el.dataset.act];
   if (!fn) return;
+  if (el.dataset.act === 'fav') e.preventDefault();
   if (el.closest('form') && el.type !== 'submit' && el.tagName === 'BUTTON' && !el.value) e.preventDefault();
   fn(el, e);
 });
@@ -682,7 +751,7 @@ document.addEventListener('input', e => {
     ui[el.dataset.ui] = el.type === 'checkbox' ? el.checked : el.value;
     $('#exList').innerHTML = exerciseListHtml();
   } else if (el.dataset.pk) {
-    P[el.dataset.pk] = el.value; $('#pkList').innerHTML = pickerList();
+    P[el.dataset.pk] = el.type === 'checkbox' ? el.checked : el.value; $('#pkList').innerHTML = pickerList();
   } else if (el.dataset.equip) {
     state.equipment[el.dataset.equip] = el.checked; save();
     el.closest('.eq').classList.toggle('on', el.checked);
@@ -704,7 +773,7 @@ document.addEventListener('change', e => {
   if (t.id === 'importFile' && e.target.files[0]) { importData(e.target.files[0]); e.target.value = ''; }
 });
 dlg().addEventListener('click', e => { if (e.target === dlg() && !T.result) closeDialog(); });
-dlg().addEventListener('close', () => { T.result = null; });
+dlg().addEventListener('close', () => { T.result = null; if (C.resume && T.running && T.paused) pauseToggle(); C.resume = false; C.cb = null; });
 
 // ---------------------------------------------------------------- Start
 render();

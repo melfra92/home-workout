@@ -8,10 +8,15 @@ Private PWA zum Erstellen und Durchführen von Home-Workouts. Nur Eigennutzung.
 - Reines HTML, CSS und JavaScript ohne Build-Schritt und ohne externe Abhängigkeiten
 - Hosting: GitHub Pages aus dem Branch `main` (Wurzelordner). Alle Pfade relativ halten
 - Übungen nur als Text (keine Bilder oder Videos)
+- Geräte: Yogamatte, Kettlebell (mit Gewichten und Anzahl), Theraband, Stuhl/Bank, Faszienrolle. Kurzhanteln, Klimmzugstange und Springseil wurden bewusst gestrichen
+- Push/Pull umfasst auch Unterkörper und Core: Push = Druck- und Kniebeuge-Muster, Stützen, Sprünge (z. B. Kniebeugen, Liegestütze, Plank); Pull = Zug- und Hüftbeuge-Muster (z. B. Kreuzheben, Rudern, Brücken, Crunches)
+- Schwerpunkte: Ganzkörper, Oberkörper, Push, Pull, Unterkörper, Core, Cardio/HIIT, Pilates, Mobility/Dehnen
+- Pilates: 34 klassische Matten-Übungen (Reihenfolge `ord`), Beschreibungen sind eigene Kurzfassungen, keine Textkopien der Quelle (fitbook.de)
+- Jede Übung hat `geprueft` (true = inhaltlich geprüft, false = ungeprüft). Der Nutzer setzt das Flag selbst. Filter im Generator, in der Übungsauswahl und in der Übersicht
 - Generator ist regelbasiert (kein KI-Aufruf). Pläne bleiben manuell editierbar
 
 ## Konventionen
-- Neue Übungen in `exercises.js` über die Hilfsfunktion `x(...)` ergänzen. Gerätevoraussetzungen sind hart (`equip`)
+- Neue Übungen in `exercises.js` über die Hilfsfunktion `x(...)` ergänzen. Gerätevoraussetzungen sind hart (`equip`). Kettlebell-Übungen mit zwei Geräten: `kb: 2`; Gewichtsvorschlag über `load` (`l`/`m`/`h`)
 - Zeit im Timer immer aus Zeitstempeln berechnen, nicht durch Hochzählen (Browser drosseln Hintergrund-Timer)
 - Nutzereingaben beim Rendern mit `esc()` maskieren
 - Bei Änderungen an ausgelieferten Dateien `CACHE` in `sw.js` hochzählen
@@ -19,6 +24,7 @@ Private PWA zum Erstellen und Durchführen von Home-Workouts. Nur Eigennutzung.
 
 ## Etappen
 1. Geräteprofil, Übungsbestand, Generator, Timer, Verlauf, Export/Import (erledigt)
+1b. Feintuning: Push/Pull/Pilates, globale Satz-/Zeitwerte, Kettlebell-Gewichte, Geprüft-Flag (erledigt)
 2. Fortschrittsauswertung je Übung (Gewichte, Wiederholungen), Eigene Übungen
 3. Mehrteilige Workout-Serien (z. B. 4 Wochen mit Progression)
 4. Feinschliff (Sprachansagen, Erinnerungen, weitere Übungen)

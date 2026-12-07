@@ -11,8 +11,6 @@ const fmtMin = s => Math.max(1, Math.round(s / 60)) + ' Min';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const EX = Object.fromEntries(EXERCISES.map(e => [e.id, e]));
 const FOCUS_NAME = Object.fromEntries(FOCUS.map(f => [f.id, f.name]));
-const PHASES = [['warmup', 'Aufwärmen'], ['main', 'Training'], ['cooldown', 'Cool-down']];
-const PHASE_NAME = Object.fromEntries(PHASES);
 const INTENSITY = {
   leicht: { name: 'Leicht', work: 30, rest: 30, sets: 2, maxLevel: 1, bias: -0.4 },
   mittel: { name: 'Mittel', work: 40, rest: 20, sets: 3, maxLevel: 2, bias: 0 },
@@ -28,7 +26,7 @@ const defaults = () => ({
   sessions: [],
   history: [],
   draft: null,
-  gen: { duration: 30, intensity: 'mittel', focus: 'ganzkoerper', layout: 'circuit', warmup: true, manual: false, sets: 3, work: 40, rest: 20, onlyChecked: false },
+  gen: { duration: 30, intensity: 'mittel', focus: 'ganzkoerper', layout: 'circuit', manual: false, sets: 3, work: 40, rest: 20, onlyChecked: false, skip: {} },
   settings: { sound: true, vibrate: true },
 });
 function load() {
@@ -40,9 +38,17 @@ function load() {
       d.gen = Object.assign(defaults().gen, s.gen);
       d.settings = Object.assign(defaults().settings, s.settings);
     }
+    migrateEquipment(d.equipment);
     d.kettlebells = Array.isArray(d.kettlebells) ? d.kettlebells.filter(r => r && r.n > 0).map(r => ({ kg: Number(r.kg) || 0, n: clamp(Math.floor(r.n) || 1, 1, 10) })) : [];
     // Blöcke mit nicht mehr vorhandenen Übungen entfernen (z. B. gestrichene Geräte)
-    const clean = pl => { if (pl && Array.isArray(pl.blocks)) pl.blocks = pl.blocks.filter(b => EX[b.exId]); return pl; };
+    const clean = pl => {
+      // Blöcke mit unbekannter Übung entfernen; Reste früherer Versionen (Zusatzabschnitte, Phasenfeld) bereinigen
+      if (pl && Array.isArray(pl.blocks)) pl.blocks = pl.blocks.filter(b => EX[b.exId] && (!b.phase || b.phase === 'main')).map(b => { delete b.phase; return b; });
+      if (pl && !FOCUS_NAME[pl.focus]) pl.focus = 'ganzkoerper'; // z. B. nicht mehr vorhandener Schwerpunkt
+      return pl;
+    };
+    if (!FOCUS_NAME[d.gen.focus]) d.gen.focus = 'ganzkoerper';
+    delete d.gen.warmup;
     if (d.draft) clean(d.draft);
     d.sessions = Array.isArray(d.sessions) ? d.sessions.map(clean) : [];
   } catch (e) { /* defekte Daten ignorieren */ }
@@ -61,8 +67,11 @@ function kbOk(e) {
   if (!state.kettlebells.length) return need === 1; // Gewichte nicht erfasst: genau eine Kettlebell angenommen
   return need === 1 ? kbTotal() >= 1 : state.kettlebells.some(r => r.n >= 2);
 }
-const haveEquip = e => e.equip.every(q => state.equipment[q]) && kbOk(e);
-const usable = e => haveEquip(e) && (!state.gen.onlyChecked || e.geprueft);
+const haveEquip = e => e.equip.every(reqOk) && kbOk(e);
+// Geräte, die für die aktuelle Planung ausgewählt sind (Profil minus abgewählte)
+const planEquip = id => state.equipment[id] && !(state.gen.skip || {})[id];
+const reqOkPlan = q => q.split('|').some(planEquip);
+const usable = e => haveEquip(e) && e.equip.every(reqOkPlan) && (!state.gen.onlyChecked || e.geprueft);
 const kbWeights = need => [...new Set(state.kettlebells.filter(r => r.kg > 0 && r.n >= need).map(r => r.kg))].sort((a, b) => a - b);
 function pickKg(e) {
   if (!e.equip.includes('kettlebell')) return null;
@@ -70,12 +79,21 @@ function pickKg(e) {
   if (!w.length) return null;
   return w[e.load === 'h' ? w.length - 1 : e.load === 'l' ? 0 : Math.floor((w.length - 1) / 2)];
 }
+const focusNames = e => e.focus.map(f => FOCUS_NAME[f]).join(', ');
 const kgLabel = (kg, e) => (kg && e && e.equip.includes('kettlebell')) ? (e.kb === 2 ? '2 × ' : '') + kg + ' kg' : '';
-const equipName = id => (EQUIPMENT.find(q => q.id === id) || { name: id }).name;
+// Geräte-Anforderung: 'a|b' bedeutet „a oder b“
+const equipName = id => id.split('|').map(q => (EQUIPMENT.find(e => e.id === q) || { name: q }).name).join(' oder ');
+const reqOk = q => q.split('|').some(x => state.equipment[x]);
+// Frühere Version kannte nur „theraband“: beide neuen Bänder übernehmen (Auswahl kann im Profil angepasst werden)
+function migrateEquipment(eq) {
+  if (eq && eq.theraband) { eq.loopband = true; eq.deuserband = true; }
+  if (eq) { delete eq.theraband; delete eq.matte; } // Yogamatte ist kein Gerät mehr
+  return eq;
+}
 
 // ---------------------------------------------------------------- Generator
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-const GANZ = ['oberkoerper', 'unterkoerper', 'core', 'cardio'];
+const GANZ = ['oberkoerper', 'unterkoerper', 'core'];
 const matchFocus = (e, f) => f === 'ganzkoerper' ? e.focus.some(x => GANZ.includes(x)) : e.focus.includes(f);
 
 function pickBalanced(pool, n, focus, bias) {
@@ -87,7 +105,7 @@ function pickBalanced(pool, n, focus, bias) {
     .forEach(({ e }) => { const k = keyOf(e); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
   let keys = [...groups.keys()];
   if (byRegion) {
-    const pref = ['unterkoerper', 'oberkoerper', 'core', 'cardio'];
+    const pref = ['unterkoerper', 'oberkoerper', 'core'];
     keys = pref.filter(k => groups.has(k)).concat(keys.filter(k => !pref.includes(k)));
   } else shuffle(keys);
   const out = [], usedG = new Set();
@@ -105,9 +123,6 @@ function pickBalanced(pool, n, focus, bias) {
   return out;
 }
 
-const warmPool = () => EXERCISES.filter(e => usable(e) && ((e.focus.includes('mobility') && (e.phase === 'warmup' || e.phase === 'both')) || WARMUP_EXTRA.includes(e.id)));
-const coolPool = () => EXERCISES.filter(e => usable(e) && e.focus.includes('mobility') && (e.phase === 'cooldown' || e.phase === 'both'));
-
 // Standardwerte für Sätze, Arbeit und Pause je Intensität und Schwerpunkt (oder eigene Werte)
 function paceFor(o) {
   const cfg = INTENSITY[o.intensity];
@@ -123,16 +138,9 @@ function generate(o) {
   const { work, rest, sets: baseSets } = paceFor(o);
   const maxSets = o.manual ? baseSets : flow ? 2 : 6;
   const total = o.duration * 60;
-  const useWarm = o.warmup && !flow;
-  const warmSec = useWarm ? (o.duration >= 25 ? 300 : o.duration >= 15 ? 180 : 120) : 0;
-  const coolSec = useWarm ? (o.duration >= 25 ? 240 : o.duration >= 15 ? 180 : 120) : 0;
-  const mainSec = total - warmSec - coolSec;
+  const mainSec = total;
 
-  let pool = EXERCISES.filter(e => usable(e) && matchFocus(e, o.focus) && (mob || e.phase === 'main'));
-  if (o.focus === 'push' || o.focus === 'pull') { // reine Cardio-Übungen nur im Notfall
-    const nc = pool.filter(e => e.focus[0] !== 'cardio');
-    if (nc.length >= 6) pool = nc;
-  }
+  const pool = EXERCISES.filter(e => usable(e) && matchFocus(e, o.focus));
   let lvl = cfg.maxLevel, cand = pool.filter(e => e.level <= lvl);
   while (cand.length < 4 && lvl < 3) { lvl++; cand = pool.filter(e => e.level <= lvl); }
   if (!cand.length) return null;
@@ -143,22 +151,7 @@ function generate(o) {
   const picked = pickBalanced(cand, n, o.focus, cfg.bias);
   if (pil) picked.sort((a, b) => a.ord - b.ord); // klassische Pilates-Reihenfolge
   const sets = o.manual ? baseSets : clamp(Math.round((mainSec + rest) / (picked.length * (work + rest))), 1, maxSets);
-  const blocks = picked.map(e => ({ phase: 'main', exId: e.id, sets, work, rest, kg: pickKg(e) }));
-
-  const used = new Set(picked.map(e => e.id)); // keine Übung doppelt im Plan
-  if (useWarm) {
-    const wp = warmPool().filter(e => !used.has(e.id)), extras = shuffle(wp.filter(e => WARMUP_EXTRA.includes(e.id))).slice(0, 2);
-    const rest2 = shuffle(wp.filter(e => !WARMUP_EXTRA.includes(e.id)));
-    const cnt = Math.max(2, Math.round(warmSec / 35));
-    extras.concat(rest2).slice(0, cnt).forEach(e => { used.add(e.id); blocks.unshift({ phase: 'warmup', exId: e.id, sets: 1, work: 30, rest: 5 }); });
-    // Reihenfolge der Aufwärm-Blöcke: zuerst Cardio-Extras
-    const w = blocks.filter(b => b.phase === 'warmup').reverse();
-    const m = blocks.filter(b => b.phase === 'main');
-    blocks.length = 0; blocks.push(...w, ...m);
-    const cp = shuffle(coolPool().filter(e => !used.has(e.id)));
-    const ccnt = Math.max(2, Math.round(coolSec / 45));
-    cp.slice(0, ccnt).forEach(e => blocks.push({ phase: 'cooldown', exId: e.id, sets: 1, work: 40, rest: 5 }));
-  }
+  const blocks = picked.map(e => ({ exId: e.id, sets, work, rest, kg: pickKg(e) }));
   return {
     title: `${FOCUS_NAME[o.focus]} · ${o.duration} Min · ${cfg.name}`,
     focus: o.focus, intensity: o.intensity, layout: o.layout, blocks, created: new Date().toISOString(),
@@ -167,33 +160,27 @@ function generate(o) {
 
 function rerollBlock(plan, idx) {
   const b = plan.blocks[idx], taken = new Set(plan.blocks.map(x => x.exId));
-  let pool;
-  if (b.phase === 'warmup') pool = warmPool();
-  else if (b.phase === 'cooldown') pool = coolPool();
-  else pool = EXERCISES.filter(e => usable(e) && matchFocus(e, plan.focus) && (plan.focus === 'mobility' || e.phase === 'main'));
-  pool = pool.filter(e => !taken.has(e.id));
+  const pool = EXERCISES.filter(e => usable(e) && matchFocus(e, plan.focus) && !taken.has(e.id));
   if (!pool.length) return false;
   const ne = pool[Math.floor(Math.random() * pool.length)];
-  b.exId = ne.id; b.kg = b.phase === 'main' ? pickKg(ne) : null;
+  b.exId = ne.id; b.kg = pickKg(ne);
   return true;
 }
 
 // ---------------------------------------------------------------- Ablauf aus Plan
 function buildSteps(plan, withPrep = true) {
   const seqAll = [];
-  for (const [ph] of PHASES) {
-    const blocks = plan.blocks.filter(b => b.phase === ph && EX[b.exId]);
-    if (!blocks.length) continue;
-    const circuit = ph === 'main' && plan.layout === 'circuit';
-    if (circuit) {
+  const blocks = plan.blocks.filter(b => EX[b.exId]);
+  if (blocks.length) {
+    if (plan.layout === 'circuit') {
       const maxS = Math.max(...blocks.map(b => b.sets));
-      for (let r = 1; r <= maxS; r++) blocks.forEach(b => { if (b.sets >= r) seqAll.push({ b, ph, set: r, circuit: true }); });
-    } else blocks.forEach(b => { for (let s = 1; s <= b.sets; s++) seqAll.push({ b, ph, set: s, circuit: false }); });
+      for (let r = 1; r <= maxS; r++) blocks.forEach(b => { if (b.sets >= r) seqAll.push({ b, set: r, circuit: true }); });
+    } else blocks.forEach(b => { for (let s = 1; s <= b.sets; s++) seqAll.push({ b, set: s, circuit: false }); });
   }
   const work = seqAll.map((q, i) => {
     const e = EX[q.b.exId];
     return {
-      kind: 'work', phase: q.ph, exId: e.id, name: e.name, desc: e.desc, seconds: q.b.work, rest: q.b.rest,
+      kind: 'work', exId: e.id, name: e.name, desc: e.desc, seconds: q.b.work, rest: q.b.rest,
       side: e.side, reps: e.reps, kgText: kgLabel(q.b.kg, e), setNo: q.set, setOf: q.b.sets, circuit: q.circuit, n: i + 1, nTotal: seqAll.length,
     };
   });
@@ -228,23 +215,24 @@ function seg(items, current, key) {
 }
 
 function viewPlan() {
-  const g = state.gen, flow = g.focus === 'mobility' || g.focus === 'pilates', pace = paceFor(g);
-  const have = EQUIPMENT.filter(q => state.equipment[q.id]).map(q => q.name);
+  const g = state.gen, pace = paceFor(g);
+  const own = EQUIPMENT.filter(q => state.equipment[q.id]);
   return `
   <section class="card">
     <h2>Neue Einheit</h2>
-    <p class="muted small">Geräte: ${have.length ? esc(have.join(', ')) : 'nur Körpergewicht'} · <a href="#profile">ändern</a></p>
     <div class="field"><span>Dauer: <b id="durOut">${g.duration} Min</b></span>
       <input type="range" min="10" max="60" step="5" value="${g.duration}" data-bind="gen.duration"></div>
     <div class="field"><span>Intensität</span>${seg(Object.entries(INTENSITY).map(([k, v]) => [k, v.name]), g.intensity, 'intensity')}</div>
     <div class="field"><span>Schwerpunkt</span><div class="seg wrap">${FOCUS.map(f => `<button type="button" class="${f.id === g.focus ? 'on' : ''}" data-act="gen" data-k="focus" data-v="${f.id}">${esc(f.name)}</button>`).join('')}</div></div>
+    <div class="field"><span>Geräte für diese Einheit</span>
+      <div class="seg wrap"><button type="button" class="on" disabled>Körpergewicht</button>${own.map(q => `<button type="button" class="${planEquip(q.id) ? 'on' : ''}" data-act="genEq" data-id="${q.id}" aria-pressed="${planEquip(q.id) ? 'true' : 'false'}">${esc(q.name)}</button>`).join('')}</div>
+      <p class="muted small">${own.length ? 'Antippen zum Ein- oder Ausschließen. ' : 'Noch keine Geräte im Profil. '}<a href="#profile">Geräte im Profil verwalten</a></p></div>
     <div class="field"><span>Ablauf</span>${seg([['circuit', 'Zirkel (Runden)'], ['sets', 'Satzweise']], g.layout, 'layout')}</div>
     <div class="field"><span>Sätze, Arbeit, Pause</span>${seg([['0', 'Automatisch'], ['1', 'Eigene Werte']], g.manual ? '1' : '0', 'manual')}
       ${g.manual ? `<div class="stps">${stepperA('Sätze', g.sets, 'genv', 'sets')}${stepperA('Arbeit', g.work + ' s', 'genv', 'work')}${stepperA('Pause', g.rest + ' s', 'genv', 'rest')}</div>`
         : `<p class="muted small">Automatisch: ${pace.sets} × ${pace.work} s, Pause ${pace.rest} s (Sätze werden an die Dauer angepasst)</p>`}
       <p class="muted small">Einzelne Übungen kannst du danach im Plan weiterhin fein einstellen.</p></div>
     <div class="field"><span>Übungen</span>${seg([['0', 'Alle'], ['1', 'Nur geprüfte']], g.onlyChecked ? '1' : '0', 'onlyChecked')}</div>
-    ${flow ? '' : `<label class="check"><input type="checkbox" data-bind="gen.warmup" ${g.warmup ? 'checked' : ''}> Aufwärmen und Cool-down einplanen</label>`}
     <div class="row">
       <button class="btn primary" data-act="generate">Einheit generieren</button>
       <button class="btn" data-act="newEmpty">Leere Einheit</button>
@@ -280,14 +268,11 @@ function blockCard(b, i) {
 }
 function viewDraft(p) {
   const secs = planSeconds(p), nEx = p.blocks.length;
-  const mains = p.blocks.filter(b => b.phase === 'main');
+  const mains = p.blocks;
   const gv = k => { const vs = [...new Set(mains.map(b => b[k]))]; return vs.length === 1 ? vs[0] : '–'; };
-  const allBar = mains.length ? `<div class="allbar"><span class="small"><b>Alle Trainingsübungen</b> gemeinsam ändern</span><div class="stps">${stepperA('Sätze', gv('sets'), 'allv', 'sets')}${stepperA('Arbeit', gv('work') + (gv('work') === '–' ? '' : ' s'), 'allv', 'work')}${stepperA('Pause', gv('rest') + (gv('rest') === '–' ? '' : ' s'), 'allv', 'rest')}</div></div>` : '';
-  const sections = PHASES.map(([ph, label]) => {
-    const items = p.blocks.map((b, i) => [b, i]).filter(([b]) => b.phase === ph);
-    return `<div class="phase"><div class="phase-h"><h3>${label}</h3><button type="button" class="btn small" data-act="addEx" data-ph="${ph}">+ Übung</button></div>
-      ${items.length ? items.map(([b, i]) => blockCard(b, i)).join('') : '<p class="muted small">Keine Übungen.</p>'}</div>`;
-  }).join('');
+  const allBar = mains.length ? `<div class="allbar"><span class="small"><b>Alle Übungen</b> gemeinsam ändern</span><div class="stps">${stepperA('Sätze', gv('sets'), 'allv', 'sets')}${stepperA('Arbeit', gv('work') + (gv('work') === '–' ? '' : ' s'), 'allv', 'work')}${stepperA('Pause', gv('rest') + (gv('rest') === '–' ? '' : ' s'), 'allv', 'rest')}</div></div>` : '';
+  const sections = `<div class="plan-list"><div class="plan-list-h"><h3>Übungen</h3><button type="button" class="btn small" data-act="addEx">+ Übung</button></div>
+    ${p.blocks.length ? p.blocks.map((b, i) => blockCard(b, i)).join('') : '<p class="muted small">Noch keine Übungen. Füge welche hinzu.</p>'}</div>`;
   return `<section class="card">
     <label class="field"><span>Name der Einheit</span><input type="text" class="txt" value="${esc(p.title)}" data-plantitle maxlength="80"></label>
     <p class="summary"><b>≈ ${fmtMin(secs)}</b> · ${nEx} Übungen · ${p.layout === 'circuit' ? 'Zirkel' : 'Satzweise'}${p.sid ? ' · gespeichert' : ''}</p>
@@ -343,7 +328,7 @@ function exerciseListHtml() {
   const list = EXERCISES.filter(e => (!ui.exFocus || e.focus.includes(ui.exFocus)) && (!ui.exAvail || haveEquip(e)) && (!ui.exChecked || (ui.exChecked === 'ja') === e.geprueft) && (!q || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(q)));
   const info = `<p class="muted small">${list.length} angezeigt · ${EXERCISES.filter(e => e.geprueft).length} von ${EXERCISES.length} Übungen geprüft</p>`;
   if (!list.length) return info + '<p class="muted">Keine Übungen gefunden.</p>';
-  return info + list.map(e => `<details class="ex ${haveEquip(e) ? '' : 'na'}"><summary><strong>${esc(e.name)}</strong> ${e.geprueft ? '<span class="tag">geprüft</span>' : '<span class="tag off">ungeprüft</span>'} <span class="muted small">${e.focus.map(f => FOCUS_NAME[f]).join(', ')}${e.equip.length ? ' · ' + e.equip.map(equipName).join(', ') + (e.kb === 2 ? ' (2 Stück)' : '') : ' · Körpergewicht'}</span></summary>
+  return info + list.map(e => `<details class="ex ${haveEquip(e) ? '' : 'na'}"><summary><strong>${esc(e.name)}</strong> ${e.geprueft ? '<span class="tag">geprüft</span>' : '<span class="tag off">ungeprüft</span>'} <span class="muted small">${focusNames(e)}${e.equip.length ? ' · ' + e.equip.map(equipName).join(', ') + (e.kb === 2 ? ' (2 Stück)' : '') : ' · Körpergewicht'}</span></summary>
     <p>${esc(e.desc)}</p><p class="muted small">Muskeln: ${esc(e.muscles.join(', '))} · Stufe ${e.level}/3${e.side ? ' · einseitig' : ''}${haveEquip(e) ? '' : ' · Gerät fehlt'}</p></details>`).join('');
 }
 function viewExercises() {
@@ -387,9 +372,7 @@ function render() {
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 
 // ---------------------------------------------------------------- Plan-Aktionen
-function defaultsFor(ph) {
-  if (ph === 'warmup') return { sets: 1, work: 30, rest: 5 };
-  if (ph === 'cooldown') return { sets: 1, work: 40, rest: 5 };
+function defaultsFor() {
   const c = INTENSITY[state.gen.intensity]; return { sets: c.sets, work: c.work, rest: c.rest };
 }
 function blockOp(op, i) {
@@ -406,8 +389,7 @@ function blockOp(op, i) {
     case 'del': p.blocks.splice(i, 1); break;
     case 'reroll': if (!rerollBlock(p, i)) toast('Keine passende Alternative mit deinen Geräten.'); break;
     case 'up': case 'down': {
-      const dir = op === 'up' ? -1 : 1; let j = i + dir;
-      while (p.blocks[j] && p.blocks[j].phase !== b.phase) j += dir;
+      const j = i + (op === 'up' ? -1 : 1);
       if (p.blocks[j]) [p.blocks[i], p.blocks[j]] = [p.blocks[j], p.blocks[i]];
       break;
     }
@@ -416,7 +398,7 @@ function blockOp(op, i) {
 }
 
 // Übungs-Auswahl
-const P = { ph: 'main', q: '', f: '', c: '' };
+const P = { q: '', f: '', c: '' };
 function pickerList() {
   const q = P.q.trim().toLowerCase();
   const list = EXERCISES.filter(e => (!P.f || e.focus.includes(P.f)) && (!P.c || (P.c === 'ja') === e.geprueft) && (!q || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(q)))
@@ -424,13 +406,13 @@ function pickerList() {
   const taken = new Set((state.draft ? state.draft.blocks : []).map(b => b.exId));
   return list.map(e => {
     const ok = haveEquip(e);
-    const missing = e.equip.filter(x => !state.equipment[x]).map(equipName).join(', ');
-    return `<button type="button" class="pick" data-act="pickEx" data-id="${e.id}" ${ok ? '' : 'disabled'}><strong>${esc(e.name)}</strong>${taken.has(e.id) ? ' <span class="tag">schon enthalten</span>' : ''}${e.geprueft ? '' : ' <span class="tag off">ungeprüft</span>'}<span class="muted small">${e.focus.map(f => FOCUS_NAME[f]).join(', ')}${ok ? '' : ' · fehlt: ' + esc(missing)}</span></button>`;
+    const missing = e.equip.filter(x => !reqOk(x)).map(equipName).join(', ');
+    return `<button type="button" class="pick" data-act="pickEx" data-id="${e.id}" ${ok ? '' : 'disabled'}><strong>${esc(e.name)}</strong>${taken.has(e.id) ? ' <span class="tag">schon enthalten</span>' : ''}${e.geprueft ? '' : ' <span class="tag off">ungeprüft</span>'}<span class="muted small">${focusNames(e)}${ok ? '' : ' · fehlt: ' + esc(missing)}</span></button>`;
   }).join('') || '<p class="muted">Keine Übungen gefunden.</p>';
 }
-function openPicker(ph) {
-  P.ph = ph; P.q = ''; P.f = ph === 'main' ? '' : 'mobility'; P.c = state.gen.onlyChecked ? 'ja' : '';
-  openDialog(`<form method="dialog" class="dlg-in"><div class="dlg-h"><h3>Übung hinzufügen · ${PHASE_NAME[ph]}</h3><button class="btn small" value="x">Schließen</button></div>
+function openPicker() {
+  P.q = ''; P.f = ''; P.c = state.gen.onlyChecked ? 'ja' : '';
+  openDialog(`<form method="dialog" class="dlg-in"><div class="dlg-h"><h3>Übung hinzufügen</h3><button class="btn small" value="x">Schließen</button></div>
     <div class="row tight"><input type="search" class="txt" placeholder="Suchen…" data-pk="q"><select class="txt" data-pk="f"><option value="">Alle Bereiche</option>${FOCUS.filter(f => f.id !== 'ganzkoerper').map(f => `<option value="${f.id}" ${P.f === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}</select>
       <select class="txt" data-pk="c"><option value="">Geprüft: alle</option><option value="ja" ${P.c === 'ja' ? 'selected' : ''}>Nur geprüfte</option><option value="nein" ${P.c === 'nein' ? 'selected' : ''}>Nur ungeprüfte</option></select></div>
     <div id="pkList" class="pklist">${pickerList()}</div></form>`);
@@ -515,7 +497,7 @@ function renderTimer() {
   if (s.kind === 'prep') { badge = 'Bereit machen'; title = 'Los geht’s in Kürze'; meta = 'Erste Übung: ' + esc(nxt.name) + kgx(nxt); desc = esc(nxt.desc); }
   else if (s.kind === 'rest') { badge = 'Pause'; title = 'Durchatmen'; meta = 'Als Nächstes: <b>' + esc(nxt.name) + '</b>' + kgx(nxt); desc = esc(nxt.desc); }
   else {
-    badge = PHASE_NAME[s.phase]; title = esc(s.name);
+    badge = 'Training'; title = esc(s.name);
     const hint = s.reps ? 'ca. ' + Math.max(4, Math.round(s.reps * s.seconds / 40)) + ' Wdh.' + (s.side ? ' pro Seite' : '') : (s.side ? 'pro Seite, Wechsel zur Halbzeit' : '');
     meta = `Übung ${s.n}/${s.nTotal} · ${s.circuit ? 'Runde' : 'Satz'} ${s.setNo}/${s.setOf}${hint ? ' · ' + hint : ''}${s.kgText ? ' · Kettlebell ' + esc(s.kgText) : ''}`;
     desc = esc(s.desc);
@@ -589,11 +571,11 @@ function applyImport(mode) {
   const d = pendingImport; if (!d) return;
   const arr = v => Array.isArray(v) ? v : [];
   if (mode === 'replace') {
-    state = Object.assign(defaults(), { equipment: d.equipment || {}, kettlebells: arr(d.kettlebells), sessions: arr(d.sessions), history: arr(d.history) });
+    state = Object.assign(defaults(), { equipment: migrateEquipment(Object.assign({}, d.equipment)), kettlebells: arr(d.kettlebells), sessions: arr(d.sessions), history: arr(d.history) });
     if (d.gen) state.gen = Object.assign(defaults().gen, d.gen);
     if (d.settings) state.settings = Object.assign(defaults().settings, d.settings);
   } else {
-    Object.entries(d.equipment || {}).forEach(([k, v]) => { if (v) state.equipment[k] = true; });
+    Object.entries(migrateEquipment(Object.assign({}, d.equipment))).forEach(([k, v]) => { if (v) state.equipment[k] = true; });
     arr(d.kettlebells).forEach(r => { const cur = state.kettlebells.find(x => x.kg === r.kg); if (cur) cur.n = Math.max(cur.n, r.n); else state.kettlebells.push({ kg: Number(r.kg) || 0, n: clamp(Math.floor(r.n) || 1, 1, 10) }); });
     const have = new Set(state.sessions.map(s => s.id)); arr(d.sessions).forEach(s => { if (!have.has(s.id)) state.sessions.push(s); });
     const hh = new Set(state.history.map(s => s.id)); arr(d.history).forEach(s => { if (!hh.has(s.id)) state.history.push(s); });
@@ -616,6 +598,7 @@ const actions = {
     else state.gen[k] = v;
     save(); render();
   },
+  genEq(el) { const k = el.dataset.id; state.gen.skip = state.gen.skip || {}; state.gen.skip[k] = !state.gen.skip[k]; save(); render(); },
   genv(el) {
     const [f, d] = [el.dataset.op.slice(0, -1), el.dataset.op.endsWith('+') ? 1 : -1];
     const lim = { sets: [1, 10, 1], work: [10, 180, 5], rest: [0, 120, 5] }[f];
@@ -625,7 +608,7 @@ const actions = {
     const p = state.draft; if (!p) return;
     const f = el.dataset.op.slice(0, -1), d = el.dataset.op.endsWith('+') ? 1 : -1;
     const lim = { sets: [1, 10, 1], work: [10, 180, 5], rest: [0, 120, 5] }[f];
-    p.blocks.forEach(b => { if (b.phase === 'main') b[f] = clamp(b[f] + d * lim[2], lim[0], lim[1]); });
+    p.blocks.forEach(b => { b[f] = clamp(b[f] + d * lim[2], lim[0], lim[1]); });
     save(); render();
   },
   kbAdd() { state.kettlebells.push({ kg: 0, n: 1 }); save(); render(); },
@@ -634,24 +617,21 @@ const actions = {
     const p = generate(state.gen);
     if (!p) {
       toast(state.gen.onlyChecked ? 'Mit „Nur geprüfte“ gibt es dafür keine passenden Übungen. Filter ausschalten oder Schwerpunkt ändern.'
-        : state.gen.focus === 'pilates' && !state.equipment.matte ? 'Pilates-Übungen brauchen die Yogamatte. Bitte unter Profil auswählen.'
         : 'Mit den gewählten Geräten gibt es dafür keine Übungen. Bitte Geräte oder Schwerpunkt ändern.');
       return;
     }
     state.draft = p; save(); render();
+    const got = planSeconds(p);
+    if (got < state.gen.duration * 60 * 0.75) toast(`Mit den verfügbaren Übungen ergibt das nur ca. ${fmtMin(got)} statt ${state.gen.duration} Min. Mehr Geräte, höhere Intensität oder mehr Sätze verlängern den Plan.`);
     setTimeout(() => { const d = $('.summary'); if (d) d.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
   },
   newEmpty() { state.draft = { title: 'Meine Einheit', focus: state.gen.focus, intensity: state.gen.intensity, layout: state.gen.layout, blocks: [], created: new Date().toISOString() }; save(); render(); },
   blk(el) { blockOp(el.dataset.op, Number(el.dataset.i)); },
-  addEx(el) { openPicker(el.dataset.ph); },
+  addEx() { openPicker(); },
   pickEx(el) {
     const e = EX[el.dataset.id]; if (!e || !state.draft) return;
-    const d = defaultsFor(P.ph);
-    const blk = { phase: P.ph, exId: e.id, sets: d.sets, work: d.work, rest: d.rest, kg: P.ph === 'main' ? pickKg(e) : null };
-    // hinter dem letzten Block derselben Phase einfügen
-    let idx = state.draft.blocks.reduce((a, b, i) => b.phase === P.ph ? i : a, -1);
-    if (idx < 0) { const order = PHASES.map(p => p[0]); idx = state.draft.blocks.reduce((a, b, i) => order.indexOf(b.phase) < order.indexOf(P.ph) ? i : a, -1); }
-    state.draft.blocks.splice(idx + 1, 0, blk);
+    const d = defaultsFor();
+    state.draft.blocks.push({ exId: e.id, sets: d.sets, work: d.work, rest: d.rest, kg: pickKg(e) });
     save(); render(); closeDialog(); toast(e.name + ' hinzugefügt.');
   },
   startDraft() { if (state.draft) startWorkout(state.draft); },

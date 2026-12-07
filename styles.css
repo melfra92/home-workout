@@ -60,8 +60,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .seg button.on { background: var(--accent); color: var(--accent-ink); }
 
 .summary { margin: .4rem 0 0; }
-.phase { margin-bottom: 1rem; }
-.phase-h { display: flex; align-items: center; justify-content: space-between; margin: 1rem 0 .5rem; }
+.plan-list { margin-bottom: 1rem; }
+.plan-list-h { display: flex; align-items: center; justify-content: space-between; margin: 1rem 0 .5rem; }
 .blk { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: .75rem; margin-bottom: .6rem; }
 .blk-h { display: flex; justify-content: space-between; gap: .6rem; align-items: flex-start; }
 .ico { display: flex; gap: .2rem; flex-shrink: 0; }
@@ -149,3 +149,5 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .kbrow label { flex: 1; font-size: .8rem; color: var(--muted); }
 .kbrow .txt { margin-top: .2rem; width: 100%; }
 .kbbox .btn.small { margin-top: .2rem; }
+
+.seg button:disabled { opacity: 1; cursor: default; }

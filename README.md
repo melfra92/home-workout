@@ -4,8 +4,8 @@ Private Web-App (PWA) zum Planen und Durchführen von Home-Workouts. Deutsch, oh
 
 ## Funktionen
 
-- **Geräteprofil:** Yogamatte, Kettlebell, Theraband, Stuhl/Bank, Faszienrolle (wird gespeichert). Bei Kettlebells trägst du Gewichte und Anzahl ein (z. B. 12 kg × 2, 16 kg × 1). Übungen mit zwei Kettlebells erscheinen nur bei mindestens zwei gleich schweren, und pro Übung wird ein passendes Gewicht vorgeschlagen.
-- **Generator:** Dauer (10 bis 60 Min), Intensität, Schwerpunkt (Ganzkörper, Oberkörper, Push, Pull, Unterkörper, Core, Cardio/HIIT, Pilates, Mobility/Dehnen), Ablauf (Zirkel oder satzweise), optional Aufwärmen und Cool-down
+- **Geräteprofil:** Kettlebell, Theraband-Loop-Bänder, Deuserband, Stuhl/Bank, Faszienrolle (wird gespeichert). Bei Kettlebells trägst du Gewichte und Anzahl ein (z. B. 12 kg × 2, 16 kg × 1). Übungen mit zwei Kettlebells erscheinen nur bei mindestens zwei gleich schweren, und pro Übung wird ein passendes Gewicht vorgeschlagen.
+- **Generator:** Geräte pro Einheit wählbar (aus deinem Profil), Dauer (10 bis 60 Min), Intensität, Schwerpunkt (Ganzkörper, Oberkörper, Push, Pull, Unterkörper, Core, Pilates, Mobility/Dehnen), Ablauf (Zirkel oder satzweise)
 - **Sätze, Arbeit, Pause:** automatisch aus Intensität und Schwerpunkt oder global als eigene Werte; im Plan lassen sich alle Trainingsübungen gemeinsam oder jede Übung einzeln anpassen
 - **Pilates:** die 34 klassischen Matten-Übungen, im Plan in der traditionellen Reihenfolge
 - **Plan-Editor:** Übungen verschieben, austauschen, entfernen, hinzufügen; leere Einheit von Hand befüllen
@@ -19,13 +19,14 @@ Geplant: mehrteilige Workout-Serien, eigene Übungen, Fortschrittsauswertung je 
 
 ## Übungen als „geprüft“ markieren
 
-Jede Übung in `exercises.js` hat das Attribut `geprueft` (Standard `false`). Um eine Übung als geprüft zu markieren, ergänze `geprueft: true` im letzten Argument der Übung:
+Jede Übung in `exercises.js` beginnt mit dem Prüf-Flag als erstem Argument: `true` = geprüft, `false` = ungeprüft. Zum Markieren änderst du nur dieses Wort am Zeilenanfang:
 
 ```js
-x('kniebeugen', 'Kniebeugen', 'uk', '', 1, 15, 'Oberschenkel, Gesäß', 'Beschreibung …', { g: 'squat', geprueft: true }),
+x(true,  'liegestuetze', 'Liegestütze', 'ok core push', '', 2, 12, …),
+x(false, 'knie-liegestuetze', 'Knie-Liegestütze', 'ok push', '', 1, 10, …),
 ```
 
-Hat die Übung noch kein Optionen-Objekt, hänge `, { geprueft: true }` vor die schließende Klammer. Danach `CACHE` in `sw.js` hochzählen, committen und pushen.
+Danach `CACHE` in `sw.js` hochzählen, committen und pushen.
 
 ## Lokal ausprobieren
 

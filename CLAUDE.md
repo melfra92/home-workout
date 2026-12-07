@@ -8,15 +8,16 @@ Private PWA zum Erstellen und Durchführen von Home-Workouts. Nur Eigennutzung.
 - Reines HTML, CSS und JavaScript ohne Build-Schritt und ohne externe Abhängigkeiten
 - Hosting: GitHub Pages aus dem Branch `main` (Wurzelordner). Alle Pfade relativ halten
 - Übungen nur als Text (keine Bilder oder Videos)
-- Geräte: Yogamatte, Kettlebell (mit Gewichten und Anzahl), Theraband, Stuhl/Bank, Faszienrolle. Kurzhanteln, Klimmzugstange und Springseil wurden bewusst gestrichen
+- Geräte: Kettlebell (mit Gewichten und Anzahl), Theraband-Loop-Bänder (`loopband`), Deuserband (`deuserband`), Stuhl/Bank, Faszienrolle. Kurzhanteln, Klimmzugstange, Springseil und Yogamatte wurden bewusst gestrichen (jede Übung geht mit oder ohne Matte)
 - Push/Pull umfasst auch Unterkörper und Core: Push = Druck- und Kniebeuge-Muster, Stützen, Sprünge (z. B. Kniebeugen, Liegestütze, Plank); Pull = Zug- und Hüftbeuge-Muster (z. B. Kreuzheben, Rudern, Brücken, Crunches)
-- Schwerpunkte: Ganzkörper, Oberkörper, Push, Pull, Unterkörper, Core, Cardio/HIIT, Pilates, Mobility/Dehnen
+- Es gibt bewusst keine Abschnitte für Aufwärmen oder Cool-down. Ein Plan besteht nur aus Trainingsübungen; Mobility ist ein eigener Schwerpunkt
+- Schwerpunkte: Ganzkörper, Oberkörper, Push, Pull, Unterkörper, Core, Pilates, Mobility/Dehnen
 - Pilates: 34 klassische Matten-Übungen (Reihenfolge `ord`), Beschreibungen sind eigene Kurzfassungen, keine Textkopien der Quelle (fitbook.de)
-- Jede Übung hat `geprueft` (true = inhaltlich geprüft, false = ungeprüft). Der Nutzer setzt das Flag selbst. Filter im Generator, in der Übungsauswahl und in der Übersicht
+- Jede Übung beginnt mit dem Prüf-Flag als erstem Argument von `x(true|false, id, …)` (true = inhaltlich geprüft). Der Nutzer setzt das Flag selbst. Filter im Generator, in der Übungsauswahl und in der Übersicht
 - Generator ist regelbasiert (kein KI-Aufruf). Pläne bleiben manuell editierbar
 
 ## Konventionen
-- Neue Übungen in `exercises.js` über die Hilfsfunktion `x(...)` ergänzen. Gerätevoraussetzungen sind hart (`equip`). Kettlebell-Übungen mit zwei Geräten: `kb: 2`; Gewichtsvorschlag über `load` (`l`/`m`/`h`)
+- Neue Übungen in `exercises.js` über die Hilfsfunktion `x(...)` ergänzen (erstes Argument: Prüf-Flag, neue Übungen mit `false`). Gerätevoraussetzungen sind hart (`equip`); `'a|b'` heißt „a oder b“. Kettlebell-Übungen mit zwei Geräten: `kb: 2`; Gewichtsvorschlag über `load` (`l`/`m`/`h`)
 - Zeit im Timer immer aus Zeitstempeln berechnen, nicht durch Hochzählen (Browser drosseln Hintergrund-Timer)
 - Nutzereingaben beim Rendern mit `esc()` maskieren
 - Bei Änderungen an ausgelieferten Dateien `CACHE` in `sw.js` hochzählen

@@ -5,13 +5,14 @@ Private Web-App (PWA) zum Planen und Durchführen von Home-Workouts. Deutsch, oh
 ## Funktionen
 
 - **Geräteprofil:** Kettlebell, Theraband-Loop-Bänder, Deuserband, Stuhl/Bank, Faszienrolle (wird gespeichert). Bei Kettlebells trägst du Gewichte und Anzahl ein (z. B. 12 kg × 2, 16 kg × 1). Übungen mit zwei Kettlebells erscheinen nur bei mindestens zwei gleich schweren, und pro Übung wird ein passendes Gewicht vorgeschlagen.
-- **Generator:** Geräte pro Einheit wählbar (aus deinem Profil), Dauer (10 bis 60 Min), Intensität, Schwerpunkt (Ganzkörper, Oberkörper, Push, Pull, Unterkörper, Core, Pilates, Mobility/Dehnen), Ablauf (Zirkel oder satzweise)
-- **Sätze, Arbeit, Pause:** automatisch aus Intensität und Schwerpunkt oder global als eigene Werte; im Plan lassen sich alle Trainingsübungen gemeinsam oder jede Übung einzeln anpassen
+- **Generator:** Geräte pro Einheit wählbar (aus deinem Profil), Dauer (10 bis 60 Min; die Intensität ergibt sich daraus: mehr Zeit = mehr Sätze und Übungen), Schwerpunkt (Ganzkörper, Oberkörper, Push, Pull, Unterkörper, Core, Pilates, Mobility/Dehnen), Ablauf (Zirkel oder satzweise)
+- **Sätze, Arbeit, Pause:** automatisch (40 s Arbeit, 20 s Pause, Sätze nach Dauer) oder global als eigene Werte; im Plan lassen sich alle Trainingsübungen gemeinsam oder jede Übung einzeln anpassen
 - **Pilates:** die 34 klassischen Matten-Übungen, im Plan in der traditionellen Reihenfolge
-- **Planer:** Basis (Dauer, Intensität, Schwerpunkt) sofort sichtbar, weitere Einstellungen (Geräte, Ablauf, Zeiten, Filter) eingeklappt; feste Aktionsleiste unten
+- **Planer:** Basis (Dauer, Schwerpunkt) sofort sichtbar, weitere Einstellungen (Geräte, Ablauf, Zeiten, Filter) eingeklappt; feste Aktionsleiste unten
 - **Plan-Editor:** kompakte Übungskarten, zum Bearbeiten antippen (Sätze/Arbeit/Pause, Hoch/Runter, Tauschen, Entfernen); leere Einheit von Hand befüllen
 - **Vorlagen:** gespeicherte Einheiten erneut starten, bearbeiten, kopieren
 - **Filter „geprüft“:** im Generator, in der Übungsauswahl und in der Übungsübersicht
+- **Filter nach Gerät:** in der Übungsauswahl und in der Übungsübersicht
 - **Favoriten:** Übungen mit dem Stern markieren (Übungsübersicht, Plan-Editor); Filter „Nur Favoriten“ in Übungsübersicht, Übungsauswahl und Generator. Die Favoriten liegen nur lokal im Browser und sind Teil von Export/Import
 - **Timer:** Vollbild mit Arbeits- und Pausenintervallen, Signaltöne, Vibration, Bildschirm bleibt an, Seitenwechsel-Hinweis bei einseitigen Übungen
 - **Verlauf:** durchgeführte Einheiten mit Dauer, Anstrengung und Notiz, Wochenstatistik

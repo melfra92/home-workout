@@ -11,11 +11,8 @@ const fmtMin = s => Math.max(1, Math.round(s / 60)) + ' Min';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const EX = Object.fromEntries(EXERCISES.map(e => [e.id, e]));
 const FOCUS_NAME = Object.fromEntries(FOCUS.map(f => [f.id, f.name]));
-const INTENSITY = {
-  leicht: { name: 'Leicht', work: 30, rest: 30, sets: 2, maxLevel: 1, bias: -0.4 },
-  mittel: { name: 'Mittel', work: 40, rest: 20, sets: 3, maxLevel: 2, bias: 0 },
-  hart: { name: 'Hart', work: 45, rest: 15, sets: 4, maxLevel: 3, bias: 0.4 },
-};
+// Feste Basiswerte; die Intensität ergibt sich aus der gewählten Dauer (mehr Zeit = mehr Sätze und Übungen)
+const BASE = { work: 40, rest: 20, sets: 3 };
 
 // ---------------------------------------------------------------- Speicher
 const KEY = 'homeworkout.v1';
@@ -27,7 +24,7 @@ const defaults = () => ({
   sessions: [],
   history: [],
   draft: null,
-  gen: { duration: 30, intensity: 'mittel', focus: 'ganzkoerper', layout: 'circuit', manual: false, sets: 3, work: 40, rest: 20, onlyChecked: false, onlyFav: false, skip: {} },
+  gen: { duration: 30, focus: 'ganzkoerper', layout: 'circuit', manual: false, sets: 3, work: 40, rest: 20, onlyChecked: false, onlyFav: false, skip: {} },
   settings: { sound: true, vibrate: true },
 });
 function load() {
@@ -37,6 +34,7 @@ function load() {
     if (s && typeof s === 'object') {
       Object.assign(d, s);
       d.gen = Object.assign(defaults().gen, s.gen);
+      delete d.gen.intensity; // frühere Version kannte eine Intensitätsauswahl
       d.settings = Object.assign(defaults().settings, s.settings);
     }
     migrateEquipment(d.equipment);
@@ -73,6 +71,8 @@ const haveEquip = e => e.equip.every(reqOk) && kbOk(e);
 // Geräte, die für die aktuelle Planung ausgewählt sind (Profil minus abgewählte)
 const planEquip = id => state.equipment[id] && !(state.gen.skip || {})[id];
 const reqOkPlan = q => q.split('|').some(planEquip);
+const equipMatch = (e, id) => !id || (id === 'koerper' ? !e.equip.length : e.equip.some(t => t.split('|').includes(id)));
+const equipSelect = (cur, attr) => `<select class="txt" ${attr} aria-label="Nach Gerät filtern"><option value="">Alle Geräte</option><option value="koerper" ${cur === 'koerper' ? 'selected' : ''}>Nur Körpergewicht</option>${EQUIPMENT.map(q => `<option value="${q.id}" ${cur === q.id ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select>`;
 const isFav = id => state.favorites.includes(id);
 const usable = e => haveEquip(e) && e.equip.every(reqOkPlan) && (!state.gen.onlyChecked || e.geprueft) && (!state.gen.onlyFav || isFav(e.id));
 const kbWeights = need => [...new Set(state.kettlebells.filter(r => r.kg > 0 && r.n >= need).map(r => r.kg))].sort((a, b) => a - b);
@@ -99,11 +99,11 @@ function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.fl
 const GANZ = ['oberkoerper', 'unterkoerper', 'core'];
 const matchFocus = (e, f) => f === 'ganzkoerper' ? e.focus.some(x => GANZ.includes(x)) : e.focus.includes(f);
 
-function pickBalanced(pool, n, focus, bias) {
+function pickBalanced(pool, n, focus) {
   const byRegion = ['ganzkoerper', 'push', 'pull'].includes(focus); // Körperregionen ausbalancieren
   const keyOf = byRegion ? (e => e.focus[0]) : (e => e.muscles[0]);
   const groups = new Map();
-  pool.map(e => ({ e, s: Math.random() + bias * (e.level - 2) }))
+  pool.map(e => ({ e, s: Math.random() }))
     .sort((a, b) => b.s - a.s)
     .forEach(({ e }) => { const k = keyOf(e); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
   let keys = [...groups.keys()];
@@ -126,17 +126,15 @@ function pickBalanced(pool, n, focus, bias) {
   return out;
 }
 
-// Standardwerte für Sätze, Arbeit und Pause je Intensität und Schwerpunkt (oder eigene Werte)
+// Standardwerte für Sätze, Arbeit und Pause je Schwerpunkt (oder eigene Werte)
 function paceFor(o) {
-  const cfg = INTENSITY[o.intensity];
   if (o.manual) return { sets: o.sets, work: o.work, rest: o.rest };
-  if (o.focus === 'mobility') return { sets: 1, work: { leicht: 30, mittel: 45, hart: 60 }[o.intensity], rest: 10 };
-  if (o.focus === 'pilates') return { sets: 1, work: { leicht: 40, mittel: 50, hart: 60 }[o.intensity], rest: 10 };
-  return { sets: cfg.sets, work: cfg.work, rest: cfg.rest };
+  if (o.focus === 'mobility') return { sets: 1, work: 45, rest: 10 };
+  if (o.focus === 'pilates') return { sets: 1, work: 50, rest: 10 };
+  return { sets: BASE.sets, work: BASE.work, rest: BASE.rest };
 }
 
 function generate(o) {
-  const cfg = INTENSITY[o.intensity];
   const mob = o.focus === 'mobility', pil = o.focus === 'pilates', flow = mob || pil;
   const { work, rest, sets: baseSets } = paceFor(o);
   const maxSets = o.manual ? baseSets : flow ? 2 : 6;
@@ -144,20 +142,20 @@ function generate(o) {
   const mainSec = total;
 
   const pool = EXERCISES.filter(e => usable(e) && matchFocus(e, o.focus));
-  let lvl = cfg.maxLevel, cand = pool.filter(e => e.level <= lvl);
-  while (cand.length < 4 && lvl < 3) { lvl++; cand = pool.filter(e => e.level <= lvl); }
+  const cand = pool;
   if (!cand.length) return null;
 
   let n = Math.round(mainSec / (baseSets * (work + rest)));
-  n = clamp(n, 2, flow ? 16 : o.manual ? 14 : o.layout === 'circuit' ? 8 : 10);
+  const grow = o.duration > 45 ? 4 : o.duration > 30 ? 2 : 0; // längere Einheiten dürfen mehr Übungen enthalten
+  n = clamp(n, 2, flow ? 16 : o.manual ? 14 : (o.layout === 'circuit' ? 8 : 10) + grow);
   n = Math.min(n, cand.length);
-  const picked = pickBalanced(cand, n, o.focus, cfg.bias);
+  const picked = pickBalanced(cand, n, o.focus);
   if (pil) picked.sort((a, b) => a.ord - b.ord); // klassische Pilates-Reihenfolge
   const sets = o.manual ? baseSets : clamp(Math.round((mainSec + rest) / (picked.length * (work + rest))), 1, maxSets);
   const blocks = picked.map(e => ({ exId: e.id, sets, work, rest, kg: pickKg(e) }));
   return {
-    title: `${FOCUS_NAME[o.focus]} · ${o.duration} Min · ${cfg.name}`,
-    focus: o.focus, intensity: o.intensity, layout: o.layout, blocks, created: new Date().toISOString(),
+    title: `${FOCUS_NAME[o.focus]} · ${o.duration} Min`,
+    focus: o.focus, layout: o.layout, blocks, created: new Date().toISOString(),
   };
 }
 
@@ -232,7 +230,7 @@ function askConfirm({ title, text = '', ok = 'OK', cancel = 'Abbrechen', danger 
 }
 
 // ---------------------------------------------------------------- Ansichten
-const ui = { exFocus: '', exAvail: true, exQ: '', exChecked: '', adv: false, edit: false, exFav: false, openBlk: null, allOpen: false };
+const ui = { exFocus: '', exAvail: true, exQ: '', exChecked: '', adv: false, edit: false, exFav: false, exEq: '', openBlk: null, allOpen: false };
 const TABS = ['plan', 'sessions', 'history', 'exercises', 'profile'];
 const tab = () => { const h = location.hash.slice(1); return TABS.includes(h) ? h : 'plan'; };
 
@@ -263,7 +261,6 @@ function viewSettings() {
     <div class="set-h"><h2>${d ? 'Neue Einheit planen' : 'Neue Einheit'}</h2>${d ? '<button type="button" class="btn small" data-act="backDraft">Zurück zur Einheit</button>' : ''}</div>
     <div class="field"><span>Dauer: <b id="durOut">${g.duration} Min</b></span>
       <input type="range" min="10" max="60" step="5" value="${g.duration}" data-bind="gen.duration" aria-label="Dauer in Minuten"></div>
-    <div class="field"><span>Intensität</span>${seg(Object.entries(INTENSITY).map(([k, v]) => [k, v.name]), g.intensity, 'intensity')}</div>
     <div class="field"><span>Schwerpunkt</span><div class="seg wrap">${FOCUS.map(f => `<button type="button" class="${f.id === g.focus ? 'on' : ''}" aria-pressed="${f.id === g.focus}" data-act="gen" data-k="focus" data-v="${f.id}">${esc(f.name)}</button>`).join('')}</div></div>
     <div class="adv"><button type="button" class="adv-h" data-act="adv" aria-expanded="${ui.adv}"><span><b>Weitere Einstellungen</b><small class="muted">${esc(advSummary())}</small></span>${ic('chev', ui.adv ? 'flip' : '')}</button>
       ${ui.adv ? `<div class="adv-b">${adv}</div>` : ''}</div>
@@ -271,7 +268,7 @@ function viewSettings() {
 }
 function viewSettingsCompact() {
   const g = state.gen;
-  return `<section class="card set-sum"><div><b>${g.duration} Min · ${INTENSITY[g.intensity].name} · ${esc(FOCUS_NAME[g.focus])}</b><div class="muted small">${esc(advSummary())}</div></div>
+  return `<section class="card set-sum"><div><b>${g.duration} Min · ${esc(FOCUS_NAME[g.focus])}</b><div class="muted small">${esc(advSummary())}</div></div>
     <button type="button" class="btn small" data-act="editSet">Neu planen</button></section>`;
 }
 function actionBar(showDraft) {
@@ -370,7 +367,7 @@ function viewHistory() {
 
 function exerciseListHtml() {
   const q = ui.exQ.trim().toLowerCase();
-  const list = EXERCISES.filter(e => (!ui.exFocus || e.focus.includes(ui.exFocus)) && (!ui.exAvail || haveEquip(e)) && (!ui.exFav || isFav(e.id)) && (!ui.exChecked || (ui.exChecked === 'ja') === e.geprueft) && (!q || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(q)));
+  const list = EXERCISES.filter(e => (!ui.exFocus || e.focus.includes(ui.exFocus)) && (!ui.exAvail || haveEquip(e)) && (!ui.exFav || isFav(e.id)) && equipMatch(e, ui.exEq) && (!ui.exChecked || (ui.exChecked === 'ja') === e.geprueft) && (!q || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(q)));
   const info = `<p class="muted small">${list.length} angezeigt · ${EXERCISES.filter(e => e.geprueft).length} von ${EXERCISES.length} Übungen geprüft · <span id="favCount">${state.favorites.length}</span> Favoriten</p>`;
   if (!list.length) return info + '<p class="muted">Keine Übungen gefunden.</p>';
   return info + list.map(e => `<details class="ex ${haveEquip(e) ? '' : 'na'}"><summary>${favBtn(e.id)}<strong>${esc(e.name)}</strong> ${e.geprueft ? '<span class="tag">geprüft</span>' : '<span class="tag off">ungeprüft</span>'} <span class="muted small">${focusNames(e)}${e.equip.length ? ' · ' + e.equip.map(equipName).join(', ') + (e.kb === 2 ? ' (2 Stück)' : '') : ' · Körpergewicht'}</span></summary>
@@ -380,7 +377,7 @@ function viewExercises() {
   return `<section class="card"><h2>Übungen (${EXERCISES.length})</h2>
     <div class="row tight"><input type="search" class="txt" placeholder="Suchen…" value="${esc(ui.exQ)}" data-ui="exQ">
       <select class="txt" data-ui="exFocus"><option value="">Alle Bereiche</option>${FOCUS.filter(f => f.id !== 'ganzkoerper').map(f => `<option value="${f.id}" ${ui.exFocus === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}</select></div>
-    <div class="row tight"><select class="txt" data-ui="exChecked"><option value="">Geprüft: alle</option><option value="ja" ${ui.exChecked === 'ja' ? 'selected' : ''}>Nur geprüfte</option><option value="nein" ${ui.exChecked === 'nein' ? 'selected' : ''}>Nur ungeprüfte</option></select></div>
+    <div class="row tight">${equipSelect(ui.exEq, 'data-ui="exEq"')}<select class="txt" data-ui="exChecked"><option value="">Geprüft: alle</option><option value="ja" ${ui.exChecked === 'ja' ? 'selected' : ''}>Nur geprüfte</option><option value="nein" ${ui.exChecked === 'nein' ? 'selected' : ''}>Nur ungeprüfte</option></select></div>
     <label class="check"><input type="checkbox" data-ui="exFav" ${ui.exFav ? 'checked' : ''}> ★ Nur Favoriten</label>
     <label class="check"><input type="checkbox" data-ui="exAvail" ${ui.exAvail ? 'checked' : ''}> Nur Übungen mit meinen Geräten</label>
     <div id="exList">${exerciseListHtml()}</div></section>`;
@@ -420,7 +417,7 @@ window.addEventListener('hashchange', () => { ui.edit = false; render(); window.
 
 // ---------------------------------------------------------------- Plan-Aktionen
 function defaultsFor() {
-  const c = INTENSITY[state.gen.intensity]; return { sets: c.sets, work: c.work, rest: c.rest };
+  const c = paceFor(state.gen); return { sets: c.sets, work: c.work, rest: c.rest };
 }
 function blockOp(op, i) {
   const p = state.draft; if (!p) return;
@@ -445,10 +442,10 @@ function blockOp(op, i) {
 }
 
 // Übungs-Auswahl
-const P = { q: '', f: '', c: '', fav: false };
+const P = { q: '', f: '', c: '', e: '', fav: false };
 function pickerList() {
   const q = P.q.trim().toLowerCase();
-  const list = EXERCISES.filter(e => (!P.f || e.focus.includes(P.f)) && (!P.c || (P.c === 'ja') === e.geprueft) && (!P.fav || isFav(e.id)) && (!q || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(q)))
+  const list = EXERCISES.filter(e => (!P.f || e.focus.includes(P.f)) && (!P.c || (P.c === 'ja') === e.geprueft) && (!P.fav || isFav(e.id)) && equipMatch(e, P.e) && (!q || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(q)))
     .sort((a, b) => (haveEquip(b) - haveEquip(a)) || (isFav(b.id) - isFav(a.id)) || a.name.localeCompare(b.name, 'de'));
   const taken = new Set((state.draft ? state.draft.blocks : []).map(b => b.exId));
   return list.map(e => {
@@ -458,10 +455,10 @@ function pickerList() {
   }).join('') || '<p class="muted">Keine Übungen gefunden.</p>';
 }
 function openPicker() {
-  P.q = ''; P.f = ''; P.c = state.gen.onlyChecked ? 'ja' : ''; P.fav = !!state.gen.onlyFav;
+  P.q = ''; P.f = ''; P.e = ''; P.c = state.gen.onlyChecked ? 'ja' : ''; P.fav = !!state.gen.onlyFav;
   openDialog(`<form method="dialog" class="dlg-in"><div class="dlg-h"><h3>Übung hinzufügen</h3><button class="btn small" value="x">Schließen</button></div>
     <div class="row tight"><input type="search" class="txt" placeholder="Suchen…" data-pk="q"><select class="txt" data-pk="f"><option value="">Alle Bereiche</option>${FOCUS.filter(f => f.id !== 'ganzkoerper').map(f => `<option value="${f.id}" ${P.f === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}</select>
-      <select class="txt" data-pk="c"><option value="">Geprüft: alle</option><option value="ja" ${P.c === 'ja' ? 'selected' : ''}>Nur geprüfte</option><option value="nein" ${P.c === 'nein' ? 'selected' : ''}>Nur ungeprüfte</option></select></div>
+      ${equipSelect(P.e, 'data-pk="e"')}<select class="txt" data-pk="c"><option value="">Geprüft: alle</option><option value="ja" ${P.c === 'ja' ? 'selected' : ''}>Nur geprüfte</option><option value="nein" ${P.c === 'nein' ? 'selected' : ''}>Nur ungeprüfte</option></select></div>
     <label class="check"><input type="checkbox" data-pk="fav" ${P.fav ? 'checked' : ''}> ★ Nur Favoriten</label>
     <div id="pkList" class="pklist">${pickerList()}</div></form>`);
 }
@@ -625,7 +622,7 @@ function applyImport(mode) {
   const arr = v => Array.isArray(v) ? v : [];
   if (mode === 'replace') {
     state = Object.assign(defaults(), { equipment: migrateEquipment(Object.assign({}, d.equipment)), kettlebells: arr(d.kettlebells), sessions: arr(d.sessions), history: arr(d.history), favorites: [...new Set(arr(d.favorites).filter(id => EX[id]))] });
-    if (d.gen) state.gen = Object.assign(defaults().gen, d.gen);
+    if (d.gen) { state.gen = Object.assign(defaults().gen, d.gen); delete state.gen.intensity; }
     if (d.settings) state.settings = Object.assign(defaults().settings, d.settings);
   } else {
     Object.entries(migrateEquipment(Object.assign({}, d.equipment))).forEach(([k, v]) => { if (v) state.equipment[k] = true; });
@@ -678,7 +675,7 @@ const actions = {
     }
     state.draft = p; ui.edit = false; ui.openBlk = null; save(); render(); window.scrollTo(0, 0);
     const got = planSeconds(p);
-    if (got < state.gen.duration * 60 * 0.75) toast(`Mit den verfügbaren Übungen ergibt das nur ca. ${fmtMin(got)} statt ${state.gen.duration} Min. Mehr Geräte, höhere Intensität oder mehr Sätze verlängern den Plan.`);
+    if (got < state.gen.duration * 60 * 0.75) toast(`Mit den verfügbaren Übungen ergibt das nur ca. ${fmtMin(got)} statt ${state.gen.duration} Min. Mehr Geräte, mehr Sätze oder ein anderer Schwerpunkt verlängern den Plan.`);
   },
   fav(el) {
     const id = el.dataset.id, i = state.favorites.indexOf(id);
@@ -693,7 +690,7 @@ const actions = {
   backDraft() { ui.edit = false; render(); },
   blkToggle(el) { ui.openBlk = ui.openBlk === el.dataset.id ? null : el.dataset.id; render(); },
   cfmYes() { const cb = C.cb; C.cb = null; C.resume = false; closeDialog(); if (cb) setTimeout(cb, 60); },
-  newEmpty() { ui.edit = false; ui.openBlk = null; state.draft = { title: 'Meine Einheit', focus: state.gen.focus, intensity: state.gen.intensity, layout: state.gen.layout, blocks: [], created: new Date().toISOString() }; save(); render(); },
+  newEmpty() { ui.edit = false; ui.openBlk = null; state.draft = { title: 'Meine Einheit', focus: state.gen.focus, layout: state.gen.layout, blocks: [], created: new Date().toISOString() }; save(); render(); },
   blk(el) { blockOp(el.dataset.op, Number(el.dataset.i)); },
   addEx() { openPicker(); },
   pickEx(el) {

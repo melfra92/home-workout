@@ -9,7 +9,8 @@ Private Web-App (PWA) zum Planen und Durchführen von Home-Workouts. Deutsch, oh
 - **Sätze, Arbeit, Pause:** automatisch (40 s Arbeit, 20 s Pause, Sätze nach Dauer) oder global als eigene Werte; im Plan lassen sich alle Trainingsübungen gemeinsam oder jede Übung einzeln anpassen
 - **Pilates:** die 34 klassischen Matten-Übungen, im Plan in der traditionellen Reihenfolge
 - **Planer:** Basis (Dauer, Schwerpunkt) sofort sichtbar, weitere Einstellungen (Geräte, Ablauf, Zeiten, Filter) eingeklappt; feste Aktionsleiste unten
-- **Plan-Editor:** kompakte Übungskarten, zum Bearbeiten antippen (Sätze/Arbeit/Pause, Hoch/Runter, Tauschen, Entfernen); leere Einheit von Hand befüllen
+- **Dauer oder Wiederholungen je Übung:** im Plan-Editor pro Übung umschaltbar. Bei Wiederholungen zeigt der Timer die Anzahl groß an und wartet auf „Erledigt“; danach läuft die Pause wie gewohnt. Für die Gesamtzeit werden ca. 3 s je Wiederholung geschätzt
+- **Plan-Editor:** kompakte Übungskarten, zum Bearbeiten antippen (Sätze/Arbeit/Pause, Hoch/Runter, Tauschen, Entfernen); Übungen per Mehrfachauswahl hinzufügen (mehrere antippen, einmal bestätigen); leere Einheit von Hand befüllen
 - **Vorlagen:** gespeicherte Einheiten erneut starten, bearbeiten, kopieren
 - **Filter „geprüft“:** im Generator, in der Übungsauswahl und in der Übungsübersicht
 - **Filter nach Gerät:** in der Übungsauswahl und in der Übungsübersicht

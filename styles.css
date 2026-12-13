@@ -102,7 +102,7 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .dlg-in { padding: 1rem; }
 .dlg-h { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .6rem; }
 .pklist { max-height: 55vh; overflow: auto; margin-top: .6rem; display: flex; flex-direction: column; gap: .4rem; }
-.pick { display: flex; flex-direction: column; text-align: left; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: .6rem .8rem; cursor: pointer; }
+.pick { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: .7rem; text-align: left; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: .6rem .8rem; cursor: pointer; min-height: 56px; }
 .pick:disabled { opacity: .5; cursor: not-allowed; }
 
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + 1rem + env(safe-area-inset-bottom)); background: #111; color: #fff; padding: .7rem 1.1rem; border-radius: 12px; z-index: 100; max-width: 92vw; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
@@ -217,3 +217,29 @@ body.hasbar .toast { bottom: 5.5rem; }
 .ex summary .fav { position: absolute; left: -.4rem; top: -.2rem; }
 .blk-meta { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .ex summary .tag { align-self: flex-start; }
+
+.pick.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
+.pk-box { width: 26px; height: 26px; border: 2px solid var(--border); border-radius: 8px; display: grid; place-items: center; color: #fff; }
+.pk-box .ic { width: 18px; height: 18px; stroke-width: 3; opacity: 0; }
+.pick.sel .pk-box { background: var(--accent); border-color: var(--accent); }
+.pick.sel .pk-box .ic { opacity: 1; }
+.pk-body { display: flex; flex-direction: column; min-width: 0; }
+.pk-foot { display: flex; gap: .6rem; margin-top: .8rem; }
+.pk-foot .primary { flex: 2; }
+.pk-foot .btn:not(.primary) { flex: 1; }
+.pk-body .tag { align-self: flex-start; margin: .1rem 0; }
+.dlg-in:has(.pk-foot) { display: flex; flex-direction: column; max-height: 88vh; max-height: 88dvh; }
+.dlg-in:has(.pk-foot) .pklist { max-height: none; flex: 1 1 auto; min-height: 8rem; }
+.pk-foot { flex: none; }
+.pick { flex: none; }
+.pk-body { display: block; }
+.pk-body .muted { display: block; }
+.pk-body .tag { margin-left: .3rem; }
+
+/* Belastung: Dauer oder Wiederholungen */
+.modeseg { margin-top: .8rem; display: flex; }
+.modeseg button { flex: 1; min-height: 44px; }
+.t-time.reps { line-height: 1; }
+.t-time.reps span { display: flex; flex-direction: column; align-items: center; }
+.t-time.reps small { font-size: .32em; font-weight: 700; opacity: .8; margin-top: .1em; }
+.k-work .ringwrap .r-fg { stroke-dashoffset: 0; }

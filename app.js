@@ -169,6 +169,9 @@ function rerollBlock(plan, idx) {
 }
 
 // ---------------------------------------------------------------- Ablauf aus Plan
+// Geschätzte Dauer einer Wiederholungs-Übung (nur für Gesamtzeit und Fortschrittsanzeige): ca. 3 s je Wiederholung, bei Seiten doppelt
+const repSeconds = (reps, e) => Math.max(5, Math.round((reps || 10) * 3 * (e && e.side ? 2 : 1)));
+const isReps = b => b.mode === 'reps';
 function buildSteps(plan, withPrep = true) {
   const seqAll = [];
   const blocks = plan.blocks.filter(b => EX[b.exId]);
@@ -179,10 +182,11 @@ function buildSteps(plan, withPrep = true) {
     } else blocks.forEach(b => { for (let s = 1; s <= b.sets; s++) seqAll.push({ b, set: s, circuit: false }); });
   }
   const work = seqAll.map((q, i) => {
-    const e = EX[q.b.exId];
+    const e = EX[q.b.exId], byReps = q.b.mode === 'reps';
     return {
-      kind: 'work', exId: e.id, name: e.name, desc: e.desc, seconds: q.b.work, rest: q.b.rest,
-      side: e.side, reps: e.reps, kgText: kgLabel(q.b.kg, e), setNo: q.set, setOf: q.b.sets, circuit: q.circuit, n: i + 1, nTotal: seqAll.length,
+      kind: 'work', exId: e.id, name: e.name, desc: e.desc, seconds: byReps ? repSeconds(q.b.reps, e) : q.b.work, rest: q.b.rest,
+      manual: byReps, reps: byReps ? (q.b.reps || 10) : 0,
+      side: e.side, hintReps: e.reps, kgText: kgLabel(q.b.kg, e), setNo: q.set, setOf: q.b.sets, circuit: q.circuit, n: i + 1, nTotal: seqAll.length,
     };
   });
   const out = [];
@@ -216,6 +220,7 @@ const ICONS = {
   up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
   down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
   swap: '<path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   star: '<path d="M12 2.5l3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.3-6.2 3.3 1.2-6.8-5-4.9 6.9-1z"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/>',
 };
@@ -297,15 +302,17 @@ function blockCard(b, i, n, mode) {
   const ws = e.equip.includes('kettlebell') ? kbWeights(e.kb || 1) : [];
   const opts = [...new Set(ws.concat(b.kg && !ws.includes(b.kg) ? [b.kg] : []))].sort((a, c) => a - c);
   const kbSel = opts.length ? `<label class="kbsel small">Kettlebell ${e.kb === 2 ? '(je) ' : ''}<select data-kg data-i="${i}">${opts.map(w => `<option value="${w}" ${w === b.kg ? 'selected' : ''}>${w} kg</option>`).join('')}</select></label>` : '';
-  const dev = mode && (b.sets !== mode.sets || b.work !== mode.work || b.rest !== mode.rest);
+  const byReps = isReps(b);
+  const dev = mode && (b.sets !== mode.sets || b.rest !== mode.rest || (!byReps && b.work !== mode.work));
   const kg = kgLabel(b.kg, e);
   const act = (op, icon, label, cls = '', dis = false) => `<button type="button" class="${cls}" data-act="blk" data-op="${op}" data-i="${i}" ${dis ? 'disabled' : ''}>${ic(icon)}<span>${label}</span></button>`;
   return `<article class="blk ${open ? 'open' : ''}">
     <button type="button" class="blk-h" data-act="blkToggle" data-id="${b.exId}" aria-expanded="${open}">
       <span class="blk-t"><strong>${esc(e.name)}</strong>${e.side ? ' <span class="tag">pro Seite</span>' : ''}${dev ? ' <span class="tag off">angepasst</span>' : ''}
-        <span class="blk-s">${b.sets} × ${b.work} s · Pause ${b.rest} s${kg ? ' · ' + esc(kg) : ''}</span></span>${ic('chev', open ? 'flip' : '')}</button>
+        <span class="blk-s">${b.sets} × ${byReps ? (b.reps || 10) + ' Wdh.' : b.work + ' s'} · Pause ${b.rest} s${kg ? ' · ' + esc(kg) : ''}</span></span>${ic('chev', open ? 'flip' : '')}</button>
     ${open ? `<div class="blk-b"><div class="blk-meta"><p class="muted small">${esc(meta)}</p>${favBtn(e.id)}</div>
-      <div class="stps">${stepper('Sätze', b.sets, 'sets', i)}${stepper('Arbeit', b.work + ' s', 'work', i)}${stepper('Pause', b.rest + ' s', 'rest', i)}</div>
+      <div class="modeseg seg" role="group" aria-label="Belastung"><button type="button" class="${byReps ? '' : 'on'}" aria-pressed="${!byReps}" data-act="blk" data-op="mode-time" data-i="${i}">Dauer (Sekunden)</button><button type="button" class="${byReps ? 'on' : ''}" aria-pressed="${byReps}" data-act="blk" data-op="mode-reps" data-i="${i}">Wiederholungen</button></div>
+      <div class="stps">${stepper('Sätze', b.sets, 'sets', i)}${byReps ? stepper('Wiederholungen' + (e.side ? ' je Seite' : ''), b.reps || 10, 'reps', i) : stepper('Arbeit', b.work + ' s', 'work', i)}${stepper('Pause', b.rest + ' s', 'rest', i)}</div>
       ${kbSel}
       <div class="blk-acts">${act('up', 'up', 'Hoch', '', i === 0)}${act('down', 'down', 'Runter', '', i === n - 1)}${act('reroll', 'swap', 'Tauschen')}${act('del', 'trash', 'Entfernen', 'del')}</div></div>` : ''}
   </article>`;
@@ -313,8 +320,8 @@ function blockCard(b, i, n, mode) {
 function viewDraft(p) {
   const secs = planSeconds(p), nEx = p.blocks.length;
   const mains = p.blocks;
-  const gv = k => { const vs = [...new Set(mains.map(b => b[k]))]; return vs.length === 1 ? vs[0] : '–'; };
-  const mode = mains.length ? { sets: modeOf(mains.map(b => b.sets)), work: modeOf(mains.map(b => b.work)), rest: modeOf(mains.map(b => b.rest)) } : null;
+  const gv = k => { const src = k === 'work' ? mains.filter(b => !isReps(b)) : mains; const vs = [...new Set(src.map(b => b[k]))]; return vs.length === 1 ? vs[0] : '–'; };
+  const mode = mains.length ? { sets: modeOf(mains.map(b => b.sets)), work: modeOf((mains.filter(b => !isReps(b)).length ? mains.filter(b => !isReps(b)) : mains).map(b => b.work)), rest: modeOf(mains.map(b => b.rest)) } : null;
   const sum = ['sets', 'work', 'rest'].every(k => gv(k) !== '–') ? `${gv('sets')} × ${gv('work')} s · Pause ${gv('rest')} s` : 'unterschiedlich eingestellt';
   const allBar = mains.length ? `<div class="allbar"><div class="allbar-h"><span class="small"><b>Alle Übungen:</b> ${sum}</span><button type="button" class="btn small" data-act="allToggle" aria-expanded="${ui.allOpen}">${ui.allOpen ? 'Fertig' : 'Ändern'}</button></div>${ui.allOpen ? `<div class="stps">${stepperA('Sätze', gv('sets'), 'allv', 'sets')}${stepperA('Arbeit', gv('work') + (gv('work') === '–' ? '' : ' s'), 'allv', 'work')}${stepperA('Pause', gv('rest') + (gv('rest') === '–' ? '' : ' s'), 'allv', 'rest')}</div>` : ''}</div>` : '';
   const sections = `<div class="plan-list"><div class="plan-list-h"><h3>Übungen</h3><button type="button" class="btn small" data-act="addEx">+ Übung</button></div>
@@ -428,6 +435,10 @@ function blockOp(op, i) {
     case 'sets+': step('sets', 1, 1, 10, 1); break;
     case 'work-': step('work', -1, 10, 180, 5); break;
     case 'work+': step('work', 1, 10, 180, 5); break;
+    case 'reps-': b.reps = clamp((b.reps || 10) - 1, 1, 100); break;
+    case 'reps+': b.reps = clamp((b.reps || 10) + 1, 1, 100); break;
+    case 'mode-time': delete b.mode; break;
+    case 'mode-reps': b.mode = 'reps'; if (!b.reps) b.reps = EX[b.exId].reps || 10; break;
     case 'rest-': step('rest', -1, 0, 120, 5); break;
     case 'rest+': step('rest', 1, 0, 120, 5); break;
     case 'del': if (ui.openBlk === b.exId) ui.openBlk = null; p.blocks.splice(i, 1); break;
@@ -442,7 +453,7 @@ function blockOp(op, i) {
 }
 
 // Übungs-Auswahl
-const P = { q: '', f: '', c: '', e: '', fav: false };
+const P = { q: '', f: '', c: '', e: '', fav: false, sel: [] };
 function pickerList() {
   const q = P.q.trim().toLowerCase();
   const list = EXERCISES.filter(e => (!P.f || e.focus.includes(P.f)) && (!P.c || (P.c === 'ja') === e.geprueft) && (!P.fav || isFav(e.id)) && equipMatch(e, P.e) && (!q || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(q)))
@@ -451,16 +462,22 @@ function pickerList() {
   return list.map(e => {
     const ok = haveEquip(e);
     const missing = e.equip.filter(x => !reqOk(x)).map(equipName).join(', ');
-    return `<button type="button" class="pick" data-act="pickEx" data-id="${e.id}" ${ok ? '' : 'disabled'}><strong>${isFav(e.id) ? '★ ' : ''}${esc(e.name)}</strong>${taken.has(e.id) ? ' <span class="tag">schon enthalten</span>' : ''}${e.geprueft ? '' : ' <span class="tag off">ungeprüft</span>'}<span class="muted small">${focusNames(e)}${ok ? '' : ' · fehlt: ' + esc(missing)}</span></button>`;
+    const sel = P.sel.includes(e.id);
+    return `<button type="button" class="pick ${sel ? 'sel' : ''}" data-act="pickEx" data-id="${e.id}" aria-pressed="${sel}" ${ok ? '' : 'disabled'}><span class="pk-box">${ic('check')}</span><span class="pk-body"><strong>${isFav(e.id) ? '★ ' : ''}${esc(e.name)}</strong>${taken.has(e.id) ? ' <span class="tag">schon enthalten</span>' : ''}${e.geprueft ? '' : ' <span class="tag off">ungeprüft</span>'}<span class="muted small">${focusNames(e)}${ok ? '' : ' · fehlt: ' + esc(missing)}</span></span></button>`;
   }).join('') || '<p class="muted">Keine Übungen gefunden.</p>';
 }
+function pickFoot() {
+  const n = P.sel.length;
+  return `<button type="button" class="btn primary big" id="pkOk" data-act="pickOk" ${n ? '' : 'disabled'}>${n ? n + (n === 1 ? ' Übung' : ' Übungen') + ' hinzufügen' : 'Übungen auswählen'}</button><button class="btn" value="x">Abbrechen</button>`;
+}
 function openPicker() {
-  P.q = ''; P.f = ''; P.e = ''; P.c = state.gen.onlyChecked ? 'ja' : ''; P.fav = !!state.gen.onlyFav;
-  openDialog(`<form method="dialog" class="dlg-in"><div class="dlg-h"><h3>Übung hinzufügen</h3><button class="btn small" value="x">Schließen</button></div>
+  P.sel = []; P.q = ''; P.f = ''; P.e = ''; P.c = state.gen.onlyChecked ? 'ja' : ''; P.fav = !!state.gen.onlyFav;
+  openDialog(`<form method="dialog" class="dlg-in"><div class="dlg-h"><h3>Übungen hinzufügen</h3><button class="btn small" value="x">Schließen</button></div>
     <div class="row tight"><input type="search" class="txt" placeholder="Suchen…" data-pk="q"><select class="txt" data-pk="f"><option value="">Alle Bereiche</option>${FOCUS.filter(f => f.id !== 'ganzkoerper').map(f => `<option value="${f.id}" ${P.f === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}</select>
       ${equipSelect(P.e, 'data-pk="e"')}<select class="txt" data-pk="c"><option value="">Geprüft: alle</option><option value="ja" ${P.c === 'ja' ? 'selected' : ''}>Nur geprüfte</option><option value="nein" ${P.c === 'nein' ? 'selected' : ''}>Nur ungeprüfte</option></select></div>
     <label class="check"><input type="checkbox" data-pk="fav" ${P.fav ? 'checked' : ''}> ★ Nur Favoriten</label>
-    <div id="pkList" class="pklist">${pickerList()}</div></form>`);
+    <div id="pkList" class="pklist">${pickerList()}</div>
+    <div class="pk-foot" id="pkFoot">${pickFoot()}</div></form>`);
 }
 
 // ---------------------------------------------------------------- Timer
@@ -512,16 +529,16 @@ function advance(d) {
 function tick() {
   if (!T.running || T.paused) return;
   const s = T.steps[T.i], rem = T.endAt - Date.now(), secs = Math.ceil(rem / 1000);
-  if (rem <= 0) return advance(1);
-  if (secs <= 3 && !T.beeped[secs] && s.seconds > 4) { T.beeped[secs] = 1; beep(880, 0.1); }
-  if (s.kind === 'work' && s.side && !T.half && rem <= s.seconds * 500) {
+  if (rem <= 0 && !s.manual) return advance(1); // Wiederholungs-Übungen enden erst mit „Erledigt“
+  if (!s.manual && secs <= 3 && !T.beeped[secs] && s.seconds > 4) { T.beeped[secs] = 1; beep(880, 0.1); }
+  if (s.kind === 'work' && !s.manual && s.side && !T.half && rem <= s.seconds * 500) {
     T.half = true; beep(990, 0.15); setTimeout(() => beep(990, 0.15), 200); buzz([100, 80, 100]);
     const b = $('#tSide'); if (b) { b.hidden = false; setTimeout(() => { b.hidden = true; }, 3000); }
   }
-  const tm = $('#tTime'); if (tm) tm.textContent = fmtTime(secs);
-  const ring = $('#tRing'); if (ring) ring.style.strokeDashoffset = String(565.5 * (1 - rem / (s.seconds * 1000)));
-  const lf = $('#tLeft'); if (lf) lf.textContent = 'noch ' + fmtTime(T.total - (T.cum[T.i] + s.seconds - rem / 1000));
-  const pg = $('#tProg'); if (pg) pg.style.width = ((T.cum[T.i] + s.seconds - rem / 1000) / T.total * 100) + '%';
+  const lrem = Math.max(0, rem);
+  if (!s.manual) { const tm = $('#tTime'); if (tm) tm.textContent = fmtTime(secs); const ring = $('#tRing'); if (ring) ring.style.strokeDashoffset = String(565.5 * (1 - lrem / (s.seconds * 1000))); }
+  const lf = $('#tLeft'); if (lf) lf.textContent = 'noch ' + fmtTime(T.total - (T.cum[T.i] + s.seconds - lrem / 1000));
+  const pg = $('#tProg'); if (pg) pg.style.width = ((T.cum[T.i] + s.seconds - lrem / 1000) / T.total * 100) + '%';
 }
 function pauseToggle() {
   if (!T.running) return;
@@ -539,12 +556,12 @@ function renderTimer() {
   const s = T.steps[T.i];
   const nxt = s.next;
   let badge, title, meta = '', desc = '';
-  const kgx = x => x.kgText ? ' (' + esc(x.kgText) + ')' : '';
+  const kgx = x => (x.manual ? ' – ' + x.reps + ' Wdh.' + (x.side ? ' je Seite' : '') : '') + (x.kgText ? ' (' + esc(x.kgText) + ')' : '');
   if (s.kind === 'prep') { badge = 'Bereit machen'; title = 'Los geht’s in Kürze'; meta = 'Erste Übung: ' + esc(nxt.name) + kgx(nxt); desc = esc(nxt.desc); }
   else if (s.kind === 'rest') { badge = 'Pause'; title = 'Durchatmen'; meta = 'Als Nächstes: <b>' + esc(nxt.name) + '</b>' + kgx(nxt); desc = esc(nxt.desc); }
   else {
     badge = 'Training'; title = esc(s.name);
-    const hint = s.reps ? 'ca. ' + Math.max(4, Math.round(s.reps * s.seconds / 40)) + ' Wdh.' + (s.side ? ' pro Seite' : '') : (s.side ? 'pro Seite, Wechsel zur Halbzeit' : '');
+    const hint = s.manual ? (s.side ? 'je Seite' : '') : s.hintReps ? 'ca. ' + Math.max(4, Math.round(s.hintReps * s.seconds / 40)) + ' Wdh.' + (s.side ? ' pro Seite' : '') : (s.side ? 'pro Seite, Wechsel zur Halbzeit' : '');
     meta = `Übung ${s.n}/${s.nTotal} · ${s.circuit ? 'Runde' : 'Satz'} ${s.setNo}/${s.setOf}${hint ? ' · ' + hint : ''}${s.kgText ? ' · Kettlebell ' + esc(s.kgText) : ''}`;
     desc = esc(s.desc);
   }
@@ -556,14 +573,14 @@ function renderTimer() {
       <div class="t-bar"><span class="badge">${badge}</span><span class="t-left" id="tLeft"></span></div></div>
     <div class="t-main">
       <div class="ringwrap"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" class="r-bg"/><circle id="tRing" cx="100" cy="100" r="90" class="r-fg" stroke-dasharray="565.5" stroke-dashoffset="0"/></svg>
-        <div class="t-time" id="tTime">${fmtTime(s.seconds)}</div></div>
+        <div class="t-time ${s.manual ? 'reps' : ''}" id="tTime">${s.manual ? `<span>${s.reps}<small>Wdh.${s.side ? ' je Seite' : ''}</small></span>` : fmtTime(s.seconds)}</div></div>
       <h2 class="t-title">${title}</h2>
       <p class="t-meta">${meta}</p>
       ${upnext ? `<p class="t-next">${upnext}</p>` : ''}
       <div id="tSide" class="side-alert" hidden>Seite wechseln!</div>
       <div id="tPaused" class="side-alert paused" ${T.paused ? '' : 'hidden'}>Pausiert</div>
       <p class="t-desc">${desc}</p></div>
-    <div class="t-ctl"><button class="btn big" data-act="tBack" aria-label="Zurück">${ic('back')}</button><button class="btn primary big" id="tPause" data-act="tPause">${T.paused ? ic('play') + ' Weiter' : ic('pause') + ' Pause'}</button><button class="btn big" data-act="tSkip" aria-label="Überspringen">${ic('skip')}</button></div>
+    <div class="t-ctl"><button class="btn big" data-act="tBack" aria-label="Zurück">${ic('back')}</button>${s.manual ? `<button class="btn primary big" id="tDone" data-act="tDone">${ic('check')} Erledigt</button>` : `<button class="btn primary big" id="tPause" data-act="tPause">${T.paused ? ic('play') + ' Weiter' : ic('pause') + ' Pause'}</button>`}<button class="btn big" data-act="tSkip" aria-label="Überspringen">${ic('skip')}</button></div>
     <div class="t-end"><button class="btn ghost" data-act="tEnd">Training beenden</button></div>`;
 }
 
@@ -660,7 +677,7 @@ const actions = {
     const p = state.draft; if (!p) return;
     const f = el.dataset.op.slice(0, -1), d = el.dataset.op.endsWith('+') ? 1 : -1;
     const lim = { sets: [1, 10, 1], work: [10, 180, 5], rest: [0, 120, 5] }[f];
-    p.blocks.forEach(b => { b[f] = clamp(b[f] + d * lim[2], lim[0], lim[1]); });
+    p.blocks.forEach(b => { if (f === 'work' && isReps(b)) return; b[f] = clamp(b[f] + d * lim[2], lim[0], lim[1]); });
     save(); render();
   },
   kbAdd() { state.kettlebells.push({ kg: 0, n: 1 }); save(); render(); },
@@ -694,10 +711,18 @@ const actions = {
   blk(el) { blockOp(el.dataset.op, Number(el.dataset.i)); },
   addEx() { openPicker(); },
   pickEx(el) {
-    const e = EX[el.dataset.id]; if (!e || !state.draft) return;
-    const d = defaultsFor();
-    state.draft.blocks.push({ exId: e.id, sets: d.sets, work: d.work, rest: d.rest, kg: pickKg(e) });
-    save(); render(); closeDialog(); toast(e.name + ' hinzugefügt.');
+    const id = el.dataset.id, i = P.sel.indexOf(id);
+    if (i >= 0) P.sel.splice(i, 1); else P.sel.push(id);
+    el.classList.toggle('sel', i < 0); el.setAttribute('aria-pressed', i < 0);
+    $('#pkFoot').innerHTML = pickFoot();
+  },
+  pickOk() {
+    if (!state.draft || !P.sel.length) return;
+    const d = defaultsFor(), ids = P.sel.filter(id => EX[id]);
+    ids.forEach(id => state.draft.blocks.push({ exId: id, sets: d.sets, work: d.work, rest: d.rest, kg: pickKg(EX[id]) }));
+    P.sel = [];
+    save(); render(); closeDialog();
+    toast(ids.length === 1 ? EX[ids[0]].name + ' hinzugefügt.' : ids.length + ' Übungen hinzugefügt.');
   },
   startDraft() { if (state.draft) startWorkout(state.draft); },
   saveDraft() {
@@ -719,7 +744,7 @@ const actions = {
   reset() { askConfirm({ title: 'Alle Daten löschen?', text: 'Geräte, Vorlagen und Verlauf werden gelöscht. Ein vorheriger Export wird empfohlen.', ok: 'Alles löschen', danger: true, onOk: () => { state = defaults(); save(); render(); toast('Alle Daten gelöscht.'); } }); },
   impMerge() { applyImport('merge'); },
   impReplace() { applyImport('replace'); },
-  tPause: pauseToggle, tSkip() { advance(1); }, tBack: backStep,
+  tPause: pauseToggle, tDone() { if (T.running) { beep(1200, 0.15); buzz([60]); advance(1); } }, tSkip() { advance(1); }, tBack: backStep,
   tEnd() { if (!T.running) return; if (!T.paused) pauseToggle(); askConfirm({ title: 'Training beenden?', text: 'Du kannst es danach im Verlauf speichern oder verwerfen.', ok: 'Beenden', cancel: 'Weiter trainieren', resume: true, onOk: () => finishWorkout(false) }); },
   rpe(el) { T.result.rpe = Number(el.dataset.v); document.querySelectorAll('#rpeSeg button').forEach(b => b.classList.toggle('on', b === el)); },
   resSave() { const r = T.result; if (r) { r.note = ($('#resNote') || {}).value || ''; state.history.push(r); T.result = null; save(); render(); toast('Im Verlauf gespeichert.'); } },
